@@ -1,0 +1,68 @@
+# Mirbox（镜匣）
+
+把压缩包挂成盘符的 Windows 小工具。双击压缩包 → 出现一个盘符 → 里面的文件直接打开；用完卸载，盘符消失，硬盘上不残留解压出来的文件。
+
+> **这是一个个人兴趣项目**，按“现状”提供，不做任何可用性承诺。你拿去做任何事都行（MIT），但风险自负，重要数据请先备份。
+
+## 能做什么
+
+- **挂载**：把 `zip / 7z / mb / tar / tar.gz / gz / bz2 / xz / wim / rar / cab` 等归档挂成一个只读盘符，用资源管理器或任何程序直接访问
+- **浏览**：不挂载也能双击打开压缩包，看里面的文件
+- **压缩**：右键「压缩成 .mb」，自带两种引擎（ZPAQ 压得更狠，LZMA2 更快）
+- **解压**：右键「解压到…」，不用先开主界面
+- **右键集成**：安装时注册文件关联与右键菜单，卸载时还原
+
+## 系统要求
+
+- Windows 10 / 11，x64
+- 挂载功能依赖 [WinFsp](https://winfsp.dev)（安装器会随包静默安装；源码构建时需要自己准备，见下）
+
+## 从源码构建
+
+```bash
+# 1. 准备 Go 1.22+
+# 2. 把第三方二进制放进 vendor/（见 scripts/fetch-assets.ps1 的说明）
+powershell -ExecutionPolicy Bypass -File scripts/fetch-assets.ps1
+
+# 3. 构建主程序 + 安装器
+bash build.sh
+# 产物：build/Mirbox.exe、build/MirboxSetup.exe
+```
+
+`vendor/` 需要这些文件（都是第三方，不进仓库）：
+
+| 文件 | 来源 | 说明 |
+|---|---|---|
+| `7z.dll` | 7-Zip 官方 extra 包 | 归档引擎 |
+| `7z.exe` | 同上 | 控制台版，构建时会改名为 `Mirbox7z.exe` |
+| `zpaq.exe` | [zpaq](http://mattmahoney.net/dc/zpaq.html) | `.mb` 的 ZPAQ 引擎（v7.15） |
+| `winfsp.msi` | [WinFsp releases](https://github.com/winfsp/winfsp/releases) | 挂载运行时（2.1.25156） |
+
+校验和与许可证信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 目录结构
+
+```
+src/             Go 源码（主程序 + 安装器）
+  setup/         安装器：把 payload 内嵌进 exe，装 WinFsp、写关联、建快捷方式
+shell-ext/      经典右键菜单扩展（C++）
+assets/         图标
+tests/          验收脚本（Python，调 exe 做真挂载并比对哈希）
+docs/           设计说明与变更记录
+installer/      免编译的 PowerShell 安装/卸载脚本
+scripts/        构建辅助
+```
+
+## 已知边界
+
+- **ISO / VHD / VHDX 的“挂载”没有实现**（打开、解压这些格式是可以的）；实现它需要调用系统原生 `Mount-DiskImage`，目前没做
+- RAR 只读：unRAR 许可证不允许创建 RAR 压缩包
+- 加密压缩包目前直接报错，不会崩
+- 7z/rar 的随机读是“按文件按需提取”，第一次打开大文件需要等提取完成
+
+## 许可
+
+- 本项目自有代码：[MIT](LICENSE)
+- 第三方组件：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+如果你要分发自己构建的安装包，请把 `THIRD_PARTY_NOTICES.md` 里列出的许可证文本一并附上。

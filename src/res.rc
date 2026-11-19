@@ -1,0 +1,32 @@
+#include <winresrc.h>
+
+1 ICON "C:\\Users\\QL\\Desktop\\Mirbox\\build\\Mirbox.ico"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "镜匣"
+            VALUE "FileDescription", "镜匣"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "Mirbox"
+            VALUE "LegalCopyright", "Copyright (C) 2026 镜匣"
+            VALUE "OriginalFilename", "Mirbox.exe"
+            VALUE "ProductName", "镜匣 Mirbox"
+            VALUE "ProductVersion", "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

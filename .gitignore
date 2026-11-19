@@ -1,0 +1,34 @@
+# 构建产物
+build/
+_gotool/
+_gobuild_tmp/
+
+# 第三方二进制：不进仓库，由 scripts/fetch-assets.ps1 获取
+vendor/*
+!vendor/.gitkeep
+
+# 安装器载荷（由 vendor/ 在构建时填充）
+src/setup/payload/*
+!src/setup/payload/.gitkeep
+src/setup/payload.7z
+src/setup/extractor.exe
+
+# 二进制
+*.exe
+*.dll
+*.msi
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# 生成物
+installer/version.txt
+src/setup/payload.7z
+src/setup/extractor.exe
