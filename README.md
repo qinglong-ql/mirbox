@@ -4,6 +4,16 @@
 
 > **这是一个个人兴趣项目**，按“现状”提供，不做任何可用性承诺。代码以 GPL-3.0 开源：可自由使用、修改、分发，但衍生作品必须同样以 GPL-3.0 开源；风险自负，重要数据请先备份。
 
+## 下载安装
+
+**最新版**：[Releases 页面](https://github.com/qinglong-ql/mirbox/releases/latest)
+
+直链：[MirboxSetup.exe](https://github.com/qinglong-ql/mirbox/releases/latest/download/MirboxSetup.exe)
+
+1. 双击 `MirboxSetup.exe`
+2. UAC 提示点「是」（要装 WinFsp 驱动）
+3. 出现 SmartScreen「Windows 已保护你的电脑」时点「更多信息 → 仍要运行」（安装包未做代码签名）
+4. 装完即可双击或右键 zip / 7z 压缩包挂载
 ## 能做什么
 
 - **挂载**：把 `zip / 7z / mb / tar / tar.gz / gz / bz2 / xz / wim / rar / cab` 等归档挂成一个只读盘符，用资源管理器或任何程序直接访问
