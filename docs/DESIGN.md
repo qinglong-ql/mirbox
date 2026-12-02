@@ -1,4 +1,4 @@
-# 设计说明
+﻿# 设计说明
 
 ## 目标
 
@@ -27,7 +27,7 @@ Windows 上的归档挂载工具：双击压缩包 → 变成一个只读盘符 
 
 要在 Windows 上凭空造一个盘符，必须经过内核文件系统驱动。WinFsp 提供了用户态文件系统框架（类似 Linux 的 FUSE），程序只需要实现 `getattr / readdir / open / read` 几个回调，就能把任意数据映射成盘符。
 
-Go 侧通过 `cgofuse` 绑定调用，二进制不静态链接 WinFsp，运行时加载它的 DLL —— 这样本项目的 MIT 许可和 WinFsp 的 GPLv3 互不污染，WinFsp 的 FLOSS 例外也明确允许这种用法。
+Go 侧通过 `cgofuse` 绑定调用，二进制不静态链接 WinFsp，运行时加载它的 DLL —— 这样本项目的 GPL-3.0 许可和 WinFsp 的 GPLv3 相互兼容，WinFsp 的 FLOSS 例外也明确允许这种用法。
 
 ### 归档层：三种引擎
 

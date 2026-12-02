@@ -77,12 +77,17 @@ printf '%s' "$HASH" > src/setup/payload/version.txt
 
 # 载荷固实压缩：9 个散文件 → 约 3.8MB，安装器体积省一半。
 # 7-Zip 控制台版遇到中文路径会解析失败，所以 cd 进去用相对路径。
+# 注意：必须「cd 进 payload 目录」再打包，归档内条目才是根级文件名；
+# 若从上层打 'payload\*'，归档里会多一层 payload\ 目录，安装器解完后
+# 只看到这个目录、逐文件复制逻辑被跳过，会「安装成功但什么都没装」。
 Z7="$ROOT/vendor/Mirbox7z.exe"
-( cd src/setup && rm -f payload.7z && \
+( cd src/setup/payload && rm -f ../payload.7z && \
   "$Z7" a -t7z -m0=BCJ2 -m1=LZMA2:d64m -m2=LZMA2 -m3=LZMA2 \
         -mb0:1 -mb0s1:2 -mb0s2:3 -ms=on -bso0 -bsp0 \
-        payload.7z 'payload\*' )
+        ../payload.7z * )
 cp -f src/setup/payload/Mirbox7z.exe src/setup/extractor.exe
+# extractor 是精简版 7z.exe，必须带 7z.dll 才能解 LZMA2/BCJ2；安装器会把它写到临时目录。
+cp -f vendor/7z.dll src/setup/7z.dll
 
 ( cd src/setup && "$GO" build -ldflags "-s -w -H windowsgui" -o "$ROOT/build/MirboxSetup.exe" . )
 echo "built: build/MirboxSetup.exe"

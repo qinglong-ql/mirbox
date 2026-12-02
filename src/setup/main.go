@@ -29,6 +29,12 @@ var payloadArchive []byte
 //go:embed extractor.exe
 var extractorExe []byte
 
+// 7z.dll 是 extractor.exe 的解码库（LZMA2/BCJ2）；精简版 7z.exe 启动时必须与它同目录，
+// 否则会报 "Codec Load Error" 并以退出码 2 失败。
+//
+//go:embed 7z.dll
+var extractorDll []byte
+
 // 安装向导窗口图标单独内嵌（不参与 7z 载荷，窗口创建时直接写临时文件加载）。
 //
 //go:embed payload/Mirbox.ico
@@ -157,6 +163,10 @@ func writePayload(dir string, prog func(done, total int)) error {
 	z7 := filepath.Join(tmp, "7z.exe")
 	if err := os.WriteFile(z7, extractorExe, 0755); err != nil {
 		return fmt.Errorf("写入解压器失败: %w", err)
+	}
+	dll := filepath.Join(tmp, "7z.dll")
+	if err := os.WriteFile(dll, extractorDll, 0644); err != nil {
+		return fmt.Errorf("写入解压库失败: %w", err)
 	}
 	arc := filepath.Join(tmp, "payload.7z")
 	if err := os.WriteFile(arc, payloadArchive, 0644); err != nil {

@@ -32,3 +32,7 @@ desktop.ini
 installer/version.txt
 src/setup/payload.7z
 src/setup/extractor.exe
+
+# 发布产物（安装包走 Release 资产）
+dist/
+HANDOVER-Trae.md
