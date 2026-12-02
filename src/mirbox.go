@@ -104,6 +104,36 @@ func msgBox(title, text string) {
 	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x40)
 }
 
+// msgBoxYesNo：MB_YESNO | MB_ICONQUESTION，返回是否点了「是」。
+func msgBoxYesNo(title, text string) bool {
+	t, _ := syscall.UTF16PtrFromString(title)
+	m, _ := syscall.UTF16PtrFromString(text)
+	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x04|0x20)
+	return r == 6 // IDYES
+}
+
+// isPortable：便携版目录里带 portable.txt 标记。
+func isPortable() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(filepath.Dir(exe), "portable.txt"))
+	return err == nil
+}
+
+// portableRegistered：右键菜单 CLSID 是否指向「当前目录」的 MirboxMenu.dll。
+func portableRegistered() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	dll := filepath.Join(filepath.Dir(exe), "MirboxMenu.dll")
+	cur := regQueryDefault(`HKCU\Software\Classes\CLSID\{8F3C9D64-2B5E-4F80-AC7B-4D9E6F3A2B13}\InprocServer32`)
+	mount := regQuery(`HKCU\Software\Classes\*\shell\MirboxECMount`, "ExplorerCommandHandler")
+	return strings.EqualFold(cur, dll) && mount != ""
+}
+
 // ---------------- 日志 / 数据目录 ----------------
 
 func dataDir() string {
@@ -2647,6 +2677,18 @@ func doInstall() int {
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
+		// 便携版：没有关联到本机时先提示，用户同意后只写 HKCU（不需要管理员）。
+		if isPortable() && !portableRegistered() {
+			if msgBoxYesNo("镜匣 Mirbox（便携版）",
+				"镜匣还没有关联到本机。\n\n"+
+					"右键菜单（挂载为盘符 / 解压 / 压缩）和文件格式关联都还没有注册，\n"+
+					"所以现在右键压缩包看不到 Mirbox 的菜单。\n\n"+
+					"要现在关联吗？\n"+
+					"只写当前用户的注册表，不需要管理员权限；\n"+
+					"以后可以用 Mirbox.exe --unregister 撤销。") {
+				doInstall()
+			}
+		}
 		runGUI("")
 		return
 	}
@@ -2658,6 +2700,12 @@ func main() {
 		return
 	case "--gui":
 		runGUI("")
+		return
+	case "--register":
+		doInstall()
+		return
+	case "--unregister":
+		doUninstall()
 		return
 	case "--unmount":
 		for _, a := range args[1:] {

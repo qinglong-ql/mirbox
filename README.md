@@ -20,6 +20,14 @@
 2. UAC 提示点「是」（要装 WinFsp 驱动）
 3. 出现 SmartScreen「Windows 已保护你的电脑」时点「更多信息 → 仍要运行」（安装包未做代码签名）
 4. 装完即可双击或右键 zip / 7z 压缩包挂载
+## 便携版（免安装）
+
+[下载便携版 zip](https://github.com/qinglong-ql/mirbox/releases/download/v0.1.0-20261202/Mirbox-Portable-0.1.0-20261202.zip)：解压到任意目录，双击 `Mirbox.exe`。
+
+- 首次运行会提示「镜匣还没有关联到本机」，点「是」即注册右键菜单（挂载为盘符 / 解压 / 压缩）与文件格式关联——**只写 HKCU，不需要管理员**
+- 挂载前先右键目录里的 `winfsp.msi` →「安装」（需要管理员）
+- 撤销关联：`Mirbox.exe --unregister`
+- 已经装过安装版的话，便携版不会冲突，注册会指向最后运行的那个版本
 ## 截图
 
 ![主界面](assets/screenshots/main-ui.png)

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mirbox（镜匣）— 把压缩包挂成盘符</title>
+<meta name="description" content="Mirbox 把 zip / 7z / ISO / rar 等压缩包直接挂成只读盘符，双击即用，不解压、不占磁盘。开源、免费、轻量。">
+<style>
+  :root {
+    --bg:#0b0f14; --panel:#121820; --line:#22303f; --text:#e8eef6; --muted:#93a4b8;
+    --accent:#5b9dff; --accent-2:#7ee0c0; --radius:14px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f8fb; --panel:#fff; --line:#e3e9f1; --text:#16202b; --muted:#5b6b7d; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.65; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:1060px; margin:0 auto; padding:0 22px; }
+  header { padding:64px 0 28px; }
+  .logo { display:flex; align-items:center; gap:14px; }
+  .logo img { width:56px; height:56px; border-radius:12px; }
+  h1 { font-size:40px; margin:0; letter-spacing:-0.5px; }
+  .tag { color:var(--muted); font-size:18px; margin:10px 0 0; }
+  .badges { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+  .badges img { height:22px; }
+  .cta { display:flex; flex-wrap:wrap; gap:12px; margin:30px 0 8px; }
+  .btn { display:inline-block; padding:12px 20px; border-radius:10px; font-weight:600; border:1px solid var(--line); color:var(--text); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#04121f; }
+  .btn.ghost { background:var(--panel); }
+  .note { color:var(--muted); font-size:13px; }
+  section { padding:34px 0; border-top:1px solid var(--line); }
+  h2 { font-size:24px; margin:0 0 18px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:18px; }
+  .card h3 { margin:0 0 8px; font-size:17px; }
+  .card p { margin:0; color:var(--muted); font-size:14px; }
+  .shots { display:grid; gap:16px; }
+  .shots img { width:100%; border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); }
+  .shots .row { display:grid; grid-template-columns:1.25fr 1fr; gap:16px; }
+  @media (max-width:820px) { .shots .row { grid-template-columns:1fr; } h1 { font-size:30px; } }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  code { background:var(--panel); border:1px solid var(--line); padding:2px 6px; border-radius:6px; font-size:13px; }
+  footer { padding:36px 0 60px; color:var(--muted); font-size:13px; border-top:1px solid var(--line); }
+  .kbd { font-family:ui-monospace,Consolas,monospace; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="logo">
+    <img src="assets/mirbox.png" alt="">
+    <div>
+      <h1>Mirbox 镜匣</h1>
+      <p class="tag">把压缩包挂成盘符，双击即用，不解压、不占磁盘。</p>
+    </div>
+  </div>
+  <div class="badges">
+    <a href="https://github.com/qinglong-ql/mirbox"><img src="https://img.shields.io/github/stars/qinglong-ql/mirbox?style=flat-square" alt="stars"></a>
+    <a href="https://github.com/qinglong-ql/mirbox/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="license"></a>
+    <a href="https://github.com/qinglong-ql/mirbox/releases/latest"><img src="https://img.shields.io/github/v/release/qinglong-ql/mirbox?style=flat-square" alt="release"></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-informational?style=flat-square" alt="platform">
+  </div>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/qinglong-ql/mirbox/releases/latest/download/MirboxSetup.exe">下载安装包（.exe）</a>
+    <a class="btn ghost" href="https://github.com/qinglong-ql/mirbox/releases/latest/download/Mirbox-Portable-0.1.0-20261202.zip">下载便携版（.zip）</a>
+    <a class="btn ghost" href="https://github.com/qinglong-ql/mirbox">GitHub 仓库</a>
+  </div>
+  <p class="note">Windows 10/11 x64 · 安装包内置 WinFsp，装完即可挂载 · 未签名，SmartScreen 提示时选「更多信息 → 仍要运行」</p>
+</header>
+
+<section>
+  <h2>它解决什么问题</h2>
+  <div class="grid">
+    <div class="card"><h3>免解压直接看</h3><p>双击压缩包出现一个盘符，里面的文件直接用资源管理器或任意程序打开，不用先解压、不占磁盘。</p></div>
+    <div class="card"><h3>右键就能挂</h3><p>右键 zip / 7z / iso / rar →「挂载为盘符」，用完右键盘符卸载，缓存自动清理。</p></div>
+    <div class="card"><h3>轻量开源</h3><p>Go + WinFsp 用户态文件系统，安装包约 6.9 MB，代码 GPL-3.0 开源。</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>截图</h2>
+  <div class="shots">
+    <img src="assets/screenshots/main-ui.png" alt="主界面">
+    <div class="row">
+      <img src="assets/screenshots/mount-drive.png" alt="挂载后的盘符">
+      <img src="assets/screenshots/context-menu.png" alt="右键菜单">
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>支持格式</h2>
+  <table>
+    <tr><th>格式</th><th>挂载</th><th>说明</th></tr>
+    <tr><td>zip / 7z / rar / cab / iso / wim / .001</td><td>✅</td><td>7-Zip 按需提取，只读</td></tr>
+    <tr><td>mb / tar / tar.gz / gz / bz2 / xz</td><td>✅</td><td>ZPAQ / 原生引擎</td></tr>
+    <tr><td>VHD / VHDX</td><td>❌</td><td>磁盘镜像，用资源管理器「装载」（需管理员）</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>安装</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>安装版</h3>
+      <p>运行 <code>MirboxSetup.exe</code> → 允许 UAC → 完成。自带 WinFsp，装完右键压缩包即可挂载。</p>
+    </div>
+    <div class="card">
+      <h3>便携版</h3>
+      <p>解压 zip，运行 <code>Mirbox.exe</code>；首次提示「镜匣还没有关联到本机」点「是」即可注册右键菜单（只写当前用户，不需要管理员）。</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <p>Mirbox（镜匣）· GPL-3.0 · <a href="https://github.com/qinglong-ql/mirbox">GitHub</a> · <a href="https://github.com/qinglong-ql/mirbox/issues">反馈问题</a></p>
+  <p>第三方组件：7-Zip、zpaq、WinFsp（GPLv3 + FLOSS 例外）、cgofuse，详见仓库 THIRD_PARTY_NOTICES.md。</p>
+</footer>
+
+</div>
+</body>
+</html>
