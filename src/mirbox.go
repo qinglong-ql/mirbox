@@ -394,8 +394,8 @@ func openArchive(p string) (*Archive, error) {
 		}
 	default:
 		switch strings.ToLower(filepath.Ext(p)) {
-		case ".iso", ".vhd", ".vhdx", ".wim":
-			return nil, fmt.Errorf("%s 需要管理员原生挂载，本版未实现：请用资源管理器右键「装载」", filepath.Ext(p))
+		case ".vhd", ".vhdx":
+			return nil, fmt.Errorf("%s 是磁盘镜像，需要用资源管理器右键「装载」（Windows 原生挂载，需管理员），Mirbox 只挂归档", filepath.Ext(p))
 		}
 		return nil, fmt.Errorf("不支持的格式: %s", filepath.Ext(p))
 	}

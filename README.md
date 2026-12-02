@@ -1,5 +1,11 @@
 ﻿# Mirbox（镜匣）
 
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/qinglong-ql/mirbox)](https://github.com/qinglong-ql/mirbox/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-informational)](#系统要求)
+[English](README.en.md)
+
+
 把压缩包挂成盘符的 Windows 小工具。双击压缩包 → 出现一个盘符 → 里面的文件直接打开；用完卸载，盘符消失，硬盘上不残留解压出来的文件。
 
 > **这是一个个人兴趣项目**，按“现状”提供，不做任何可用性承诺。代码以 GPL-3.0 开源：可自由使用、修改、分发，但衍生作品必须同样以 GPL-3.0 开源；风险自负，重要数据请先备份。
