@@ -14,9 +14,16 @@
 2. UAC 提示点「是」（要装 WinFsp 驱动）
 3. 出现 SmartScreen「Windows 已保护你的电脑」时点「更多信息 → 仍要运行」（安装包未做代码签名）
 4. 装完即可双击或右键 zip / 7z 压缩包挂载
+## 截图
+
+![主界面](assets/screenshots/main-ui.png)
+
+![挂载后的盘符](assets/screenshots/mount-drive.png)
+
+![右键菜单：解压 / 挂载为盘符](assets/screenshots/context-menu.png)
 ## 能做什么
 
-- **挂载**：把 `zip / 7z / mb / tar / tar.gz / gz / bz2 / xz / wim / rar / cab` 等归档挂成一个只读盘符，用资源管理器或任何程序直接访问
+- **挂载**：把 `zip / 7z / mb / tar / tar.gz / gz / bz2 / xz / wim / iso / rar / cab` 等归档挂成一个只读盘符，用资源管理器或任何程序直接访问
 - **浏览**：不挂载也能双击打开压缩包，看里面的文件
 - **压缩**：右键「压缩成 .mb」，自带两种引擎（ZPAQ 压得更狠，LZMA2 更快）
 - **解压**：右键「解压到…」，不用先开主界面
@@ -65,7 +72,8 @@ scripts/        构建辅助
 
 ## 已知边界
 
-- **ISO / VHD / VHDX 的“挂载”没有实现**（打开、解压这些格式是可以的）；实现它需要调用系统原生 `Mount-DiskImage`，目前没做
+- **VHD / VHDX 没有“挂载”**：它们是磁盘镜像，需要管理员调用系统 `Mount-DiskImage`；请用资源管理器右键「装载」
+- **ISO / WIM 可以挂载**，但走的是 7-Zip 只读解析（界面显示「7z引擎」），不是 Windows 原生镜像装载；不支持引导/启动语义
 - RAR 只读：unRAR 许可证不允许创建 RAR 压缩包
 - 加密压缩包目前直接报错，不会崩
 - 7z/rar 的随机读是“按文件按需提取”，第一次打开大文件需要等提取完成
