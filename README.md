@@ -34,7 +34,7 @@
 
 ![挂载后的盘符](assets/screenshots/mount-drive.png)
 
-![右键菜单：解压 / 挂载为盘符](assets/screenshots/context-menu.png)
+
 ## 能做什么
 
 - **挂载**：把 `zip / 7z / mb / tar / tar.gz / gz / bz2 / xz / wim / iso / rar / cab` 等归档挂成一个只读盘符，用资源管理器或任何程序直接访问
