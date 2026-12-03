@@ -2677,6 +2677,7 @@ func doInstall() int {
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
+		startUpdateCheck()
 		// 便携版：没有关联到本机时先提示，用户同意后只写 HKCU（不需要管理员）。
 		if isPortable() && !portableRegistered() {
 			if msgBoxYesNo("镜匣 Mirbox（便携版）",
@@ -2706,6 +2707,9 @@ func main() {
 		return
 	case "--unregister":
 		doUninstall()
+		return
+	case "--check-update":
+		cmdCheckUpdate()
 		return
 	case "--unmount":
 		for _, a := range args[1:] {

@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
   <a href="https://github.com/qinglong-ql/mirbox/releases/latest">
     <img src="assets/hero.png" alt="Mirbox 镜匣：不用解压，把压缩包挂成盘符" width="100%">
   </a>
@@ -125,6 +125,13 @@
 **安全吗？**<br>
 代码 GPL-3.0 开源，程序没有联网、没有遥测；安装包未签名，所以 SmartScreen 会提示。可以自己构建，Release 页也提供 SHA256。
 
+## 检查更新
+
+- 程序启动 3 秒后自动查询 GitHub 最新 Release，发现新版本会弹窗提示
+- 可选「自动更新」：下载安装包 → 校验 SHA256 → 静默安装
+- 也可选「打开下载页」手动更新
+- 手动检查：`Mirbox.exe --check-update`
+- 版本号在构建时注入：`VERSION=0.1.2 bash build.sh`
 ## 从源码构建
 
 ```bash
