@@ -1,58 +1,128 @@
-﻿# Mirbox（镜匣）
+<div align="center">
+  <a href="https://github.com/qinglong-ql/mirbox/releases/latest">
+    <img src="assets/hero.png" alt="Mirbox 镜匣：不用解压，把压缩包挂成盘符" width="100%">
+  </a>
 
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/qinglong-ql/mirbox)](https://github.com/qinglong-ql/mirbox/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-informational)](#系统要求)
-[English](README.en.md)
+  <p><strong>双击压缩包 → 资源管理器多出一个盘符 → 里面的文件直接打开。</strong><br>
+  不预先解压整包，不长期占用磁盘；右键卸载，盘符和缓存一起消失。</p>
 
+  <p>
+    <a href="https://github.com/qinglong-ql/mirbox/releases/latest/download/MirboxSetup.exe"><img src="https://img.shields.io/badge/下载-Windows%20安装版-2ea44f?style=for-the-badge" alt="下载 Windows 安装版"></a>
+    <a href="https://github.com/qinglong-ql/mirbox/releases"><img src="https://img.shields.io/badge/便携版-ZIP-5b9dff?style=for-the-badge" alt="下载便携版"></a>
+  </p>
 
-把压缩包挂成盘符的 Windows 小工具。双击压缩包 → 出现一个盘符 → 里面的文件直接打开；用完卸载，盘符消失，硬盘上不残留解压出来的文件。
+  <p>
+    <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?style=flat-square" alt="Windows 10/11 x64">
+    <img src="https://img.shields.io/badge/安装包-6.9%20MB-7ee0c0?style=flat-square" alt="安装包 6.9 MB">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0"></a>
+    <a href="https://github.com/qinglong-ql/mirbox/releases"><img src="https://img.shields.io/github/v/release/qinglong-ql/mirbox?style=flat-square&label=release" alt="release"></a>
+  </p>
 
-> **这是一个个人兴趣项目**，按“现状”提供，不做任何可用性承诺。代码以 GPL-3.0 开源：可自由使用、修改、分发，但衍生作品必须同样以 GPL-3.0 开源；风险自负，重要数据请先备份。
+  <p>
+    <a href="README.en.md">English</a> ·
+    <a href="https://qinglong-ql.github.io/mirbox/">官网</a> ·
+    <a href="https://github.com/qinglong-ql/mirbox/issues">反馈</a>
+  </p>
+</div>
 
-## 下载安装
+---
 
-**最新版**：[Releases 页面](https://github.com/qinglong-ql/mirbox/releases/latest)
+## 这玩意儿解决什么问题
 
-直链：[MirboxSetup.exe](https://github.com/qinglong-ql/mirbox/releases/latest/download/MirboxSetup.exe)
+硬盘红了，但压缩包里只有几个文件现在要用。
 
-1. 双击 `MirboxSetup.exe`
-2. UAC 提示点「是」（要装 WinFsp 驱动）
-3. 出现 SmartScreen「Windows 已保护你的电脑」时点「更多信息 → 仍要运行」（安装包未做代码签名）
-4. 装完即可双击或右键 zip / 7z 压缩包挂载
-## 便携版（免安装）
+正常做法是：解压 → 等半天 → 占掉几十 GB → 用完再删。Mirbox 的做法是：**把压缩包直接挂成一个只读盘符**，用资源管理器进去拿你要的文件，用完右键卸载。
 
-[下载便携版 zip](https://github.com/qinglong-ql/mirbox/releases/download/v0.1.0-20261202/Mirbox-Portable-0.1.0-20261202.zip)：解压到任意目录，双击 `Mirbox.exe`。
+- **不用先解压整包**：zip / tar 原生流式读取，7z / rar / ISO 按需提取
+- **不长期占磁盘**：不生成一整份解压副本，卸载后清理缓存
+- **常规软件能直接用**：盘符里的文件有真实路径，PS、PR、Office、播放器都能直接打开（只读，保存请另存到本地）
+- **原包一根毛都不动**：只读挂载，不会往压缩包里写东西
 
-- 首次运行会提示「镜匣还没有关联到本机」，点「是」即注册右键菜单（挂载为盘符 / 解压 / 压缩）与文件格式关联——**只写 HKCU，不需要管理员**
-- 挂载前先右键目录里的 `winfsp.msi` →「安装」（需要管理员）
+> 它不是 7-Zip / WinRAR 的替代品，也不是虚拟光驱。它只干一件事：**让压缩包用起来像一个盘。**
+
+## 30 秒上手
+
+1. 下载并运行 `MirboxSetup.exe`（内置 WinFsp 挂载驱动）
+2. 双击压缩包，或右键 →「挂载为盘符」
+3. 资源管理器里多出一个盘；用完右键盘符 →「卸载」
+
+安装包没有代码签名，首次运行 Windows SmartScreen 可能拦一下：点「更多信息」→「仍要运行」即可。介意的话可以下便携版，或者自己从源码构建。
+
+## 长什么样
+
+![挂载管理器：一个压缩包对应一个盘符](assets/screenshots/main-ui.png)
+
+![资源管理器里就是一个普通的盘，目录和照片直接展开](assets/screenshots/mount-drive.png)
+
+## 和“解压到本地”差在哪
+
+| | Mirbox | 解压到本地 | 7-Zip / WinRAR 窗口预览 |
+|---|---|---|---|
+| 需要额外磁盘 | 不预先解压整包 | 约等于解压后大小 | 不需要 |
+| 能用其他软件打开 | ✅ 有真实盘符路径 | ✅ | ❌ 通常只能在其窗口内看 |
+| 会改动原压缩包 | ❌ 只读 | ❌ | ❌ |
+| 用完清理 | 卸载盘符即清理缓存 | 手动删 | 自动 |
+| 适合 | 大包、临时用、频繁翻 | 长期使用、要修改 | 看一眼、拷一两个文件 |
+
+## 支持格式
+
+| 类型 | 格式 | 引擎 |
+|---|---|---|
+| 压缩包 | `zip` / `7z` / `rar` / `cab` / `.001` 分卷 | ZIP 原生流式 / 7-Zip 按需提取 |
+| 归档 | `tar` / `tar.gz` / `tgz` / `gz` / `bz2` / `xz` | Go 原生流式 |
+| 镜像归档 | `iso` / `wim` | 7-Zip 只读解析（不是系统原生装载） |
+| 自有格式 | `mb` | ZPAQ / LZMA2 |
+
+- **VHD / VHDX 不支持**：磁盘镜像请用资源管理器右键「装载」（需要管理员）。
+- **加密压缩包目前不支持**，会直接给出错误提示。
+- ISO / WIM 可以挂载浏览，但不处理引导、启动语义。
+- RAR 只读：unRAR 许可证不允许创建 RAR。
+
+## 安装
+
+### 安装版（推荐）
+
+- 下载 [`MirboxSetup.exe`](https://github.com/qinglong-ql/mirbox/releases/latest/download/MirboxSetup.exe)
+- 双击 → UAC 点「是」（要装 WinFsp 驱动）→ 完成
+- 自动注册右键菜单和文件关联；卸载时还原
+
+### 便携版（免安装）
+
+- 到 [Releases](https://github.com/qinglong-ql/mirbox/releases) 下载 `Mirbox-Portable-*.zip`
+- 解压到任意目录，先安装目录里的 `winfsp.msi`（需要管理员），再运行 `Mirbox.exe`
+- 首次运行会问要不要注册右键菜单：只写 `HKCU`，不需要管理员
 - 撤销关联：`Mirbox.exe --unregister`
-- 已经装过安装版的话，便携版不会冲突，注册会指向最后运行的那个版本
-## 截图
 
-![主界面](assets/screenshots/main-ui.png)
-
-![挂载后的盘符](assets/screenshots/mount-drive.png)
-
-
-## 能做什么
-
-- **挂载**：把 `zip / 7z / mb / tar / tar.gz / gz / bz2 / xz / wim / iso / rar / cab` 等归档挂成一个只读盘符，用资源管理器或任何程序直接访问
-- **浏览**：不挂载也能双击打开压缩包，看里面的文件
-- **压缩**：右键「压缩成 .mb」，自带两种引擎（ZPAQ 压得更狠，LZMA2 更快）
-- **解压**：右键「解压到…」，不用先开主界面
-- **右键集成**：安装时注册文件关联与右键菜单，卸载时还原
-
-## 系统要求
+### 系统要求
 
 - Windows 10 / 11，x64
-- 挂载功能依赖 [WinFsp](https://winfsp.dev)（安装器会随包静默安装；源码构建时需要自己准备，见下）
+- 挂载依赖 [WinFsp](https://winfsp.dev)（安装版会随包静默安装）
+
+## 常见问题
+
+**会修改我的压缩包吗？**<br>
+不会。挂载是只读的，删除、重命名、写入都会被拒绝。
+
+**真的不占磁盘吗？**<br>
+不预先解压整个包。`zip` / `tar` 是流式读取；`7z` / `rar` / `cab` / `iso` 在打开具体文件时按需提取到临时缓存，卸载盘符后清理。打开一个很大的文件时，临时缓存会短暂占用对应文件大小的空间。
+
+**为什么第一次打开大文件有点慢？**<br>
+7z 固实压缩、RAR 这类格式需要先定位并提取目标文件；zip 有中央目录索引，通常很快。这不是程序卡死，是在按需取数据。
+
+**和虚拟光驱 / 系统「装载」有什么区别？**<br>
+系统装载主要针对 ISO / VHD，挂出来的是磁盘设备；Mirbox 把压缩包和 ISO/WIM 当归档解析，挂出来的是只读文件系统。VHD/VHDX 请用系统装载。
+
+**卸载干净吗？**<br>
+卸载盘符会清掉该盘的缓存；安装版卸载会移除程序、右键菜单和关联。WinFsp 是共享组件，Mirbox 卸载时不会主动卸载它；确认没有其他软件在用后，可以在应用列表里手动卸载。
+
+**安全吗？**<br>
+代码 GPL-3.0 开源，程序没有联网、没有遥测；安装包未签名，所以 SmartScreen 会提示。可以自己构建，Release 页也提供 SHA256。
 
 ## 从源码构建
 
 ```bash
 # 1. 准备 Go 1.22+
-# 2. 把第三方二进制放进 vendor/（见 scripts/fetch-assets.ps1 的说明）
+# 2. 拉取第三方二进制（带 SHA256 校验，不进仓库）
 powershell -ExecutionPolicy Bypass -File scripts/fetch-assets.ps1
 
 # 3. 构建主程序 + 安装器
@@ -60,41 +130,20 @@ bash build.sh
 # 产物：build/Mirbox.exe、build/MirboxSetup.exe
 ```
 
-`vendor/` 需要这些文件（都是第三方，不进仓库）：
-
-| 文件 | 来源 | 说明 |
-|---|---|---|
-| `7z.dll` | 7-Zip 官方 extra 包 | 归档引擎 |
-| `7z.exe` | 同上 | 控制台版，构建时会改名为 `Mirbox7z.exe` |
-| `zpaq.exe` | [zpaq](http://mattmahoney.net/dc/zpaq.html) | `.mb` 的 ZPAQ 引擎（v7.15） |
-| `winfsp.msi` | [WinFsp releases](https://github.com/winfsp/winfsp/releases) | 挂载运行时（2.1.25156） |
-
-校验和与许可证信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-
-## 目录结构
-
-```
-src/             Go 源码（主程序 + 安装器）
-  setup/         安装器：把 payload 内嵌进 exe，装 WinFsp、写关联、建快捷方式
-shell-ext/      经典右键菜单扩展（C++）
-assets/         图标
-tests/          验收脚本（Python，调 exe 做真挂载并比对哈希）
-docs/           设计说明与变更记录
-installer/      免编译的 PowerShell 安装/卸载脚本
-scripts/        构建辅助
-```
-
-## 已知边界
-
-- **VHD / VHDX 没有“挂载”**：它们是磁盘镜像，需要管理员调用系统 `Mount-DiskImage`；请用资源管理器右键「装载」
-- **ISO / WIM 可以挂载**，但走的是 7-Zip 只读解析（界面显示「7z引擎」），不是 Windows 原生镜像装载；不支持引导/启动语义
-- RAR 只读：unRAR 许可证不允许创建 RAR 压缩包
-- 加密压缩包目前直接报错，不会崩
-- 7z/rar 的随机读是“按文件按需提取”，第一次打开大文件需要等提取完成
+`vendor/` 需要：`7z.dll` / `7z.exe`（7-Zip 官方 extra 包）、`zpaq.exe`（v7.15）、`winfsp.msi`（2.1.25156）。校验和与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 许可
 
 - 本项目自有代码：[GPL-3.0](LICENSE)
 - 第三方组件：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-如果你要分发自己构建的安装包，请把 `THIRD_PARTY_NOTICES.md` 里列出的许可证文本一并附上。
+---
+
+<div align="center">
+  <p><strong>如果它帮你省下了一次解压、一块硬盘空间，点个 ⭐ Star 就是最大的支持。</strong></p>
+  <p>
+    <a href="https://github.com/qinglong-ql/mirbox/stargazers">Star</a> ·
+    <a href="https://github.com/qinglong-ql/mirbox/issues">提 Issue</a> ·
+    <a href="https://github.com/qinglong-ql/mirbox/fork">Fork</a>
+  </p>
+</div>
