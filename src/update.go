@@ -254,3 +254,19 @@ func cmdCheckUpdate() {
 		os.WriteFile(out, []byte(line), 0644)
 	}
 }
+
+// checkUpdateUI：点「检查更新」按钮时调用；不阻塞界面。
+func checkUpdateUI() {
+	go func() {
+		r, err := fetchLatest()
+		if err != nil {
+			msgBox("检查更新", "检查失败："+err.Error()+"\n\n请检查网络后重试。")
+			return
+		}
+		if isNewer(appVersion, r.TagName) {
+			promptUpdate(r)
+		} else {
+			msgBox("检查更新", "已是最新版本 v"+appVersion)
+		}
+	}()
+}

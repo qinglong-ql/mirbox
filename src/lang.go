@@ -71,6 +71,7 @@ var tr = map[string][11]string{
 	"btnView": {"查看", "檢視", "View", "表示", "보기", "Affichage", "Ansicht", "Ver", "Вид", "Exibir", "Visualizza"},
 	"btnAssoc": {"格式关联", "格式關聯", "File associations", "ファイル関連付け", "파일 연결", "Associations de fichiers", "Dateizuordnungen", "Asociaciones de archivos", "Ассоциации файлов", "Associações de arquivos", "Associazioni file"},
 	"btnLang": {"语言", "語言", "Language", "言語", "언어", "Langue", "Sprache", "Idioma", "Язык", "Idioma", "Lingua"},
+	"btnUpdate": {"检查更新", "檢查更新", "Check updates", "更新を確認", "업데이트 확인", "Vérifier les mises à jour", "Updates prüfen", "Buscar actualizaciones", "Проверить обновления", "Verificar atualizações", "Controlla aggiornamenti"},
 	"hintDrop": {"拖入压缩包即可挂载", "拖入壓縮包即可掛載", "Drop an archive to mount", "アーカイブをドロップでマウント", "압축 파일을 끌어다 놓으면 마운트", "Déposez une archive pour monter", "Archiv ablegen zum Mounten", "Suelta un archivo para montar", "Перетащите архив для монтирования", "Solte um arquivo para montar", "Trascina un archivio per montare"},
 	"colFile": {"文件", "檔案", "File", "ファイル", "파일", "Fichier", "Datei", "Archivo", "Файл", "Arquivo", "File"},
 	"colDrive": {"盘符", "磁碟機", "Drive", "ドライブ", "드라이브", "Lecteur", "Laufwerk", "Unidad", "Диск", "Unidade", "Unità"},

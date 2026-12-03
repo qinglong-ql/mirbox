@@ -110,6 +110,7 @@ const (
 	idBtnView  = 1105
 	idBtnAssoc = 1106
 	idBtnLang  = 1107
+	idBtnUpdate = 1108
 )
 
 type wndClassEx struct {
@@ -843,6 +844,7 @@ func makeButtons() {
 	}
 	gBtns = append(gBtns, vButton{id: idBtnAssoc, label: T("btnAssoc")})
 	gBtns = append(gBtns, vButton{id: idBtnLang, label: T("btnLang")})
+	gBtns = append(gBtns, vButton{id: idBtnUpdate, label: T("btnUpdate")})
 }
 
 func drawBtn(hdc, g uintptr, b vButton) {
@@ -1313,6 +1315,9 @@ func runBtn(id int) {
 	case idBtnLang:
 		openDrop(2, btnRect(id))
 		return
+	case idBtnUpdate:
+		checkUpdateUI()
+		return
 	}
 	if gBrowse != "" {
 		switch id {
@@ -1478,7 +1483,7 @@ func runGUI(openFile string) {
 	registerTreeClass(hInst)
 	registerDropClass(hInst)
 
-	hwnd, _, _ := pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(appBrand()))),
+	hwnd, _, _ := pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(appBrand()+" v"+appVersion))),
 		wsPopup|wsThickframe|wsVisible|wsClipChildren, cwUseDefault, cwUseDefault, 980, 620, 0, 0, hInst, 0)
 	if hwnd == 0 {
 		msgBox("Mirbox", T("winFail"))
