@@ -924,6 +924,13 @@ type stowFS struct {
 	hmu    sync.Mutex
 	nextFH uint64
 	open   map[uint64]*zipHandle
+
+	// 可写覆盖层（overlay.go）
+	ovRoot    string
+	ovWhite   map[string]bool
+	ovMu      sync.Mutex
+	ovHandles map[uint64]*os.File
+	ovNext    uint64
 }
 
 // zipHandle：Go 的 zip reader 不支持 Seek，用「顺序流 + 记住当前位置」实现随机读。
@@ -972,17 +979,17 @@ func (h *zipHandle) read(buf []byte, off int64) (int, error) {
 }
 
 func attr(n *Node) *fuse.Stat_t {
-	st := &fuse.Stat_t{Nlink: 1, Blksize: 4096, Size: n.Size}
+	st := &fuse.Stat_t{Nlink: 1, Blksize: 4096, Size: n.Size, Uid: 1001, Gid: 1001}
 	mt := fuse.NewTimespec(n.Mod)
 	if n.Mod.IsZero() {
 		mt = fuse.NewTimespec(time.Now())
 	}
 	st.Mtim, st.Ctim, st.Atim = mt, mt, mt
 	if n.Dir {
-		st.Mode = fuse.S_IFDIR | 0555
+		st.Mode = fuse.S_IFDIR | 0777
 		st.Size = 0
 	} else {
-		st.Mode = fuse.S_IFREG | 0555
+		st.Mode = fuse.S_IFREG | 0777
 	}
 	return st
 }
@@ -999,11 +1006,20 @@ func (f *stowFS) lookup(p string) *Node {
 		if cur == nil || cur.kids == nil {
 			return nil
 		}
-		cur = cur.kids[seg]
+		nxt := cur.kids[seg]
+		if nxt == nil {
+			// Windows 路径大小写不敏感：精确查找失败后做一次 EqualFold 兜底
+			for k, v := range cur.kids {
+				if strings.EqualFold(k, seg) {
+					nxt = v
+					break
+				}
+			}
+		}
+		cur = nxt
 	}
 	return cur
 }
-
 func (f *stowFS) Statfs(p string, st *fuse.Statfs_t) int {
 	st.Bsize, st.Frsize = 4096, 4096
 	var total int64
@@ -1027,14 +1043,23 @@ func walk(n *Node, fn func(*Node)) {
 }
 
 func (f *stowFS) Getattr(p string, st *fuse.Stat_t, fh uint64) int {
+	if f.ovRoot != "" {
+		if f.ovWhite[p] {
+			return -fuse.ENOENT
+		}
+		if f.ovStat(p, st) {
+			
+			return 0
+		}
+	}
 	n := f.lookup(p)
 	if n == nil {
 		return -fuse.ENOENT
 	}
 	*st = *attr(n)
+	
 	return 0
 }
-
 func (f *stowFS) Opendir(p string) (int, uint64) {
 	n := f.lookup(p)
 	if n == nil {
@@ -1056,14 +1081,18 @@ func (f *stowFS) Readdir(p string, fill func(string, *fuse.Stat_t, int64) bool, 
 	}
 	fill(".", attr(n), 0)
 	fill("..", attr(n), 0)
-	names := make([]string, 0, len(n.kids))
-	for k := range n.kids {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	for _, k := range names {
-		if !fill(k, attr(n.kids[k]), 0) {
-			break
+		if f.ovRoot != "" {
+		f.ovMergeNames(p, n.kids, fill)
+	} else {
+		names := make([]string, 0, len(n.kids))
+		for k := range n.kids {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, k := range names {
+			if !fill(k, attr(n.kids[k]), 0) {
+				break
+			}
 		}
 	}
 	if p == "/" && len(f.virt) > 0 {
@@ -1082,6 +1111,17 @@ func (f *stowFS) Readdir(p string, fill func(string, *fuse.Stat_t, int64) bool, 
 }
 
 func (f *stowFS) Open(p string, flags int) (int, uint64) {
+	if f.ovRoot != "" {
+		if f.ovWhite[p] {
+			return -fuse.ENOENT, 0
+		}
+		if fi, err := os.Stat(f.ovPath(p)); err == nil && !fi.IsDir() {
+			if flags&(fuse.O_WRONLY|fuse.O_RDWR) != 0 {
+				return f.ovOpen(p, flags, flags&fuse.O_CREAT != 0)
+			}
+			return 0, 1
+		}
+	}
 	n := f.lookup(p)
 	if n == nil {
 		return -fuse.ENOENT, 0
@@ -1090,6 +1130,9 @@ func (f *stowFS) Open(p string, flags int) (int, uint64) {
 		return -fuse.EISDIR, 0
 	}
 	if flags&(fuse.O_WRONLY|fuse.O_RDWR) != 0 {
+		if f.ovRoot != "" {
+			return f.ovOpen(p, flags, flags&fuse.O_CREAT != 0)
+		}
 		return -fuse.EROFS, 0
 	}
 	if n.Data != nil || f.a.Kind != "zip" {
@@ -1105,8 +1148,12 @@ func (f *stowFS) Open(p string, flags int) (int, uint64) {
 	f.open[fh] = &zipHandle{n: n}
 	return 0, fh
 }
-
 func (f *stowFS) Read(p string, buf []byte, ofst int64, fh uint64) int {
+	if f.ovRoot != "" {
+		if m, ok := f.ovRead(p, buf, ofst); ok {
+			return m
+		}
+	}
 	n := f.lookup(p)
 	if n == nil {
 		return -fuse.ENOENT
@@ -1144,8 +1191,17 @@ func (f *stowFS) Read(p string, buf []byte, ofst int64, fh uint64) int {
 	}
 	return m
 }
-
 func (f *stowFS) Release(p string, fh uint64) int {
+	if fh > 1000 {
+		f.ovMu.Lock()
+		h := f.ovHandles[fh]
+		delete(f.ovHandles, fh)
+		f.ovMu.Unlock()
+		if h != nil {
+			h.Close()
+		}
+		return 0
+	}
 	f.hmu.Lock()
 	defer f.hmu.Unlock()
 	if h := f.open[fh]; h != nil {
@@ -1161,26 +1217,11 @@ func (f *stowFS) Release(p string, fh uint64) int {
 }
 
 func (f *stowFS) Access(p string, mask uint32) int {
-	n := f.lookup(p)
-	if n == nil {
+	if f.lookup(p) == nil {
 		return -fuse.ENOENT
-	}
-	if mask&fuse.W_OK != 0 {
-		return -fuse.EROFS
 	}
 	return 0
 }
-
-func (f *stowFS) Unlink(p string) int  { return -fuse.EROFS }
-func (f *stowFS) Mkdir(p string, m uint32) int { return -fuse.EROFS }
-func (f *stowFS) Rmdir(p string) int   { return -fuse.EROFS }
-func (f *stowFS) Rename(a, b string) int { return -fuse.EROFS }
-func (f *stowFS) Create(p string, flags int, mode uint32) (int, uint64) {
-	return -fuse.EROFS, 0
-}
-func (f *stowFS) Truncate(p string, size int64, fh uint64) int { return -fuse.EROFS }
-func (f *stowFS) Write(p string, b []byte, o int64, fh uint64) int { return -fuse.EROFS }
-
 // ---------------- 盘符 ----------------
 
 // 避免刚卸载的盘符立刻复用（Windows/WinFsp 会缓存旧卷的目录内容）
@@ -1317,6 +1358,7 @@ func doMount(src, drive string) error {
 	}
 
 	fs := &stowFS{a: arc, virt: arc.driveFiles()}
+	fs.initOverlay2(src)
 	host := fuse.NewFileSystemHost(fs)
 
 	upsertRecord(Record{Drive: drive, Source: src, Engine: arc.Engine, PID: os.Getpid(), Cache: arc.cacheDir, At: time.Now()})
@@ -1350,7 +1392,7 @@ func doMount(src, drive string) error {
 
 	cleanStaleDriveIcons()
 	setDriveIcon(drive)
-	ok := host.Mount(drive, []string{"-o", "volname=" + volumeLabel(src)})
+	ok := host.Mount(drive, []string{"-o", "volname=" + volumeLabel(src), "-o", "FileSecurity=D:P(A;;FA;;;WD)", "-o", "DirSecurity=D:P(A;;FA;;;WD)"})
 	clearDriveIcon(drive)
 	dropRecord(drive)
 	os.Remove(stopFile)
