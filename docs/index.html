@@ -65,11 +65,12 @@
   .trust{display:flex;flex-wrap:wrap;gap:8px 18px;margin:20px 0 0;color:var(--dim);font-size:12.5px}
   .trust span{display:inline-flex;align-items:center;gap:7px}
   .trust span:before{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent);opacity:.8}
-  .hero-art{position:relative;min-height:500px}
+  .hero-art{position:relative;min-height:0}
   .shot{position:absolute;border-radius:14px;overflow:hidden;border:1px solid rgba(255,255,255,.14);box-shadow:0 34px 90px rgba(0,0,0,.55);background:#fff}
   .shot-a{right:0;top:0;width:90%}
   .shot-b{left:0;bottom:0;width:70%}
-  .art-note{position:absolute;left:2px;bottom:-30px;font-size:12px;color:var(--dim)}
+  .demo-video{display:block;width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.14);box-shadow:0 34px 90px rgba(0,0,0,.55);background:#fff}
+  .art-note{display:block;margin-top:14px;font-size:12px;color:var(--dim)}
   @media(max-width:900px){
     .hero{padding:52px 0 34px}
     .hero-grid{grid-template-columns:1fr;gap:30px}
@@ -204,9 +205,11 @@
         <div class="trust"><span>只读挂载</span><span>不联网 · 无遥测</span><span>GPL-3.0 开源</span><span>内置 WinFsp</span></div>
       </div>
       <div class="hero-art">
-        <div class="shot shot-a"><img src="assets/screenshots/mount-drive.png?v=20261203b" alt="资源管理器里，压缩包变成了一个盘符，里面是照片文件夹"></div>
-        <div class="shot shot-b"><img src="assets/screenshots/main-ui.png?v=20261203b" alt="Mirbox 挂载管理器：一个压缩包对应一个盘符"></div>
-        <span class="art-note">一个压缩包 = 一个盘符，原包不动</span>
+        <video class="demo-video" autoplay muted loop playsinline poster="assets/screenshots/mount-drive.png?v=20261203b" aria-label="Mirbox 10 秒实机演示：右键挂载 ZIP，出现新盘符并直接浏览盘内照片">
+          <source src="assets/demo.mp4" type="video/mp4">
+          你的浏览器不支持视频播放，可以查看下方 GIF。
+        </video>
+        <a class="art-note" href="assets/demo.gif" target="_blank" rel="noopener">10 秒实机演示（2 倍速）：右键挂载 → 新盘符 → 盘内照片（查看 GIF）</a>
       </div>
     </div>
   </section>

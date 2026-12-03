@@ -25,6 +25,13 @@
   </p>
 </div>
 
+<p align="center">
+  <a href="assets/demo.mp4">
+    <img src="assets/demo.gif" alt="10 秒实机演示：右键挂载 ZIP，然后直接浏览盘内照片" width="100%">
+  </a><br>
+  <sub>10 秒实机演示（2 倍速）：右键挂载 ZIP → 新盘符出现 → 直接打开盘内照片。点击观看 MP4。</sub>
+</p>
+
 ---
 
 ## 这玩意儿解决什么问题

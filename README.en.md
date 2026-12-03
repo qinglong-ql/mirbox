@@ -20,6 +20,13 @@
   <p><a href="README.md">中文说明</a> · <a href="https://qinglong-ql.github.io/mirbox/">Website</a> · <a href="https://github.com/qinglong-ql/mirbox/issues">Issues</a></p>
 </div>
 
+<p align="center">
+  <a href="assets/demo.mp4">
+    <img src="assets/demo.gif" alt="10-second demo: mount a ZIP, then browse its photos directly in Explorer" width="100%">
+  </a><br>
+  <sub>10-second real-world demo (2× speed): right-click and mount a ZIP → a new drive appears → open the photos inside. Click for MP4.</sub>
+</p>
+
 ---
 
 ## What it does
