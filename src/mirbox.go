@@ -3,7 +3,7 @@ package main
 /*
 Mirbox — 轻量级只读归档挂载工具
 
-  ZIP / TAR / TAR.GZ / GZ / BZ2 : Go 原生，按需读，不落盘
+  ZIP / TAR / TAR.GZ / GZ / BZ2 : Go 原生，按需读（ZIP 带块级缓存，随机读不重解压）
   7Z / XZ / RAR / CAB          : 7-Zip CLI，按单个文件按需提取（不整包解压）
   ISO / VHD / VHDX / WIM       : 本版未实现（请用资源管理器右键「装载」）
 
@@ -12,12 +12,12 @@ Mirbox — 轻量级只读归档挂载工具
 
 import (
 	"archive/tar"
-	"bufio"
-	"context"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -269,10 +269,9 @@ type Node struct {
 	kids map[string]*Node
 
 	// zip / tar / 7z 各自的取数信息
-	Zip  *zip.File
-	Off  int64
-	Raw  string
-	Data []byte // 虚拟文件（autorun.inf / 图标）
+	Zip *zip.File
+	Off int64
+	Raw string
 }
 
 func newDir(name string) *Node { return &Node{Name: name, Dir: true, kids: map[string]*Node{}} }
@@ -345,12 +344,18 @@ type Archive struct {
 	mu       sync.Mutex
 	open     map[string]io.ReadSeeker // zip: 复用的 entry reader
 	spool    map[string]string        // seven: 已提取到本地的文件
+	jobs     map[string]*sevenJob      // seven: 边解压边读的任务
 	seven    string
+
+	Password  string // 加密包密码，仅内存
+	Encrypted bool   // 列表/标志位检测到加密
+	DictMB    int    // 7z 列表里的字典大小（MB），用于提示解压内存
 
 	rejected int
 }
 
 func (a *Archive) close() {
+	a.closeSevenJobs()
 	if a.zr != nil {
 		a.zr.Close()
 	}
@@ -358,12 +363,13 @@ func (a *Archive) close() {
 		a.tarFile.Close()
 	}
 	if a.cacheDir != "" {
+		cacheForgetDir(a.cacheDir)
 		os.RemoveAll(a.cacheDir)
 	}
 }
 
-func openArchive(p string) (*Archive, error) {
-	a := &Archive{Path: p, Root: newDir(""), open: map[string]io.ReadSeeker{}, spool: map[string]string{}}
+func openArchivePw(p, pw string) (*Archive, error) {
+	a := &Archive{Path: p, Root: newDir(""), open: map[string]io.ReadSeeker{}, spool: map[string]string{}, Password: pw}
 	low := strings.ToLower(filepath.Base(p))
 
 	switch {
@@ -378,6 +384,34 @@ func openArchive(p string) (*Archive, error) {
 			if err := a.indexSeven(); err != nil {
 				return nil, err
 			}
+			if a.Encrypted && a.Password == "" {
+				return nil, errNeedPassword
+			}
+			// .mb 是镜匣自己的容器：整包解到缓存再挂。
+			// 以前按需逐文件起 7z：资源管理器浏览一个 28 个文件的目录就触发了 300+ 次
+			// 引擎启停（每次重解固实块、加密包要 730MB 内存），表现为「镜匣压缩引擎」
+			// 反复开关、盘符像卡死。整包只解一次，之后所有读取都是本地文件。
+			var total int64
+			walk(a.Root, func(n *Node) {
+				if !n.Dir {
+					total += n.Size
+				}
+			})
+			if total <= 24<<30 {
+				dir := filepath.Join(dataDir(), "cache", fmt.Sprintf("%s-%d", filepath.Base(p), os.Getpid()))
+				os.MkdirAll(dir, 0755)
+				logf("%s: 整包解压到缓存（解出约 %dMB）", filepath.Base(p), total>>20)
+				if err := a.extractSevenAll(dir); err != nil {
+					os.RemoveAll(dir)
+					return nil, err
+				}
+				os.Remove(payload)
+				os.Remove(filepath.Dir(payload)) // mb-<pid> 空目录
+				a.cacheDir = dir
+				a.Root = newDir("")
+				a.Kind, a.Engine = "dir", "MB · LZMA2（已解到缓存）"
+				a.indexDir(dir)
+			}
 		} else {
 			dir := filepath.Join(dataDir(), "cache", fmt.Sprintf("%s-%d", filepath.Base(p), os.Getpid()))
 			os.MkdirAll(dir, 0755)
@@ -390,9 +424,27 @@ func openArchive(p string) (*Archive, error) {
 			os.Remove(payload)
 		}
 	case strings.HasSuffix(low, ".zip"):
-		a.Kind, a.Engine = "zip", "ZIP 原生流式（不落盘）"
 		if err := a.indexZip(); err != nil {
 			return nil, err
+		}
+		if a.Encrypted {
+			// archive/zip 不支持解密：改道 7-Zip 引擎按需提取（ZipCrypto/AES 都支持）
+			if pw == "" {
+				a.close()
+				return nil, errNeedPassword
+			}
+			if err := verifyPassword(a.Path, pw); err != nil {
+				a.close()
+				return nil, err
+			}
+			a.zr.Close()
+			a.zr, a.Root, a.rejected = nil, newDir(""), 0
+			a.Kind, a.Engine = "seven", "7-Zip 按需提取（加密 zip）"
+			if err := a.indexSeven(); err != nil {
+				return nil, err
+			}
+		} else {
+			a.Kind, a.Engine = "zip", "ZIP 原生（块缓存）"
 		}
 	case strings.HasSuffix(low, ".tar"):
 		a.Kind, a.Engine = "tar", "TAR 原生流式（不落盘）"
@@ -414,44 +466,62 @@ func openArchive(p string) (*Archive, error) {
 		if err := a.indexBz2(p); err != nil {
 			return nil, err
 		}
+	case strings.HasSuffix(low, ".cue"):
+		iso, err := a.convertDisc(p)
+		if err != nil {
+			return nil, err
+		}
+		a.Path = iso
+		a.Kind, a.Engine = "seven", "CUE/BIN（已转 ISO）"
+		if err := a.indexSeven(); err != nil {
+			return nil, err
+		}
+		if err := a.checkEncrypted(); err != nil {
+			return nil, err
+		}
+	case strings.HasSuffix(low, ".bin"):
+		cue := strings.TrimSuffix(p, filepath.Ext(p)) + ".cue"
+		if _, err := os.Stat(cue); err != nil {
+			cue = findCueForBin(p)
+		}
+		if cue == "" {
+			return nil, fmt.Errorf(".bin 需要同名的 .cue 才能确定扇区格式；如果是标准 ISO 数据，把扩展名改成 .iso 再挂")
+		}
+		iso, err := a.convertDisc(cue)
+		if err != nil {
+			return nil, err
+		}
+		a.Path = iso
+		a.Kind, a.Engine = "seven", "CUE/BIN（已转 ISO）"
+		if err := a.indexSeven(); err != nil {
+			return nil, err
+		}
+		if err := a.checkEncrypted(); err != nil {
+			return nil, err
+		}
 	case strings.HasSuffix(low, ".7z"), strings.HasSuffix(low, ".xz"),
 		strings.HasSuffix(low, ".rar"), strings.HasSuffix(low, ".cab"),
 		strings.HasSuffix(low, ".iso"), strings.HasSuffix(low, ".wim"),
-		strings.HasSuffix(low, ".001"):
+		strings.HasSuffix(low, ".001"),
+		// 虚拟磁盘 / 光盘镜像：7-Zip 26 的 7z.dll 原生支持，按需读出里面的文件
+		strings.HasSuffix(low, ".vhd"), strings.HasSuffix(low, ".vhdx"),
+		strings.HasSuffix(low, ".vdi"), strings.HasSuffix(low, ".vmdk"),
+		strings.HasSuffix(low, ".dmg"), strings.HasSuffix(low, ".qcow"),
+		strings.HasSuffix(low, ".qcow2"), strings.HasSuffix(low, ".img"):
 		a.Kind, a.Engine = "seven", "7-Zip 按需提取"
 		if err := a.indexSeven(); err != nil {
 			return nil, err
 		}
-	default:
-		switch strings.ToLower(filepath.Ext(p)) {
-		case ".vhd", ".vhdx":
-			return nil, fmt.Errorf("%s 是磁盘镜像，需要用资源管理器右键「装载」（Windows 原生挂载，需管理员），Mirbox 只挂归档", filepath.Ext(p))
+		if err := a.checkEncrypted(); err != nil {
+			return nil, err
 		}
+	default:
 		return nil, fmt.Errorf("不支持的格式: %s", filepath.Ext(p))
 	}
 	if a.rejected > 0 {
 		logf("%s: 拒绝 %d 个非法路径条目（绝对路径 / .. 逃逸）", p, a.rejected)
 	}
 	return a, nil
-}
-
-
-// driveFiles：卷根虚拟文件（autorun.inf + 图标），让资源管理器把盘符显示成 Mirbox logo。
-// 只挂 FUSE 层，不进压缩包树，内置浏览器里看不到。
-func (a *Archive) driveFiles() map[string]*Node {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil
-	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "Mirbox.ico"))
-	if err != nil || len(data) == 0 {
-		return nil
-	}
-	inf := []byte("[Autorun]\r\nIcon=Mirbox.ico\r\n")
-	return map[string]*Node{
-		"/Mirbox.ico":  {Name: "Mirbox.ico", Size: int64(len(data)), Mod: time.Now(), Data: data},
-		"/autorun.inf": {Name: "autorun.inf", Size: int64(len(inf)), Mod: time.Now(), Data: inf},
-	}
 }
 
 func (a *Archive) indexZip() error {
@@ -461,6 +531,9 @@ func (a *Archive) indexZip() error {
 	}
 	a.zr = zr
 	for _, f := range zr.File {
+		if zipEntryEncrypted(f) {
+			a.Encrypted = true
+		}
 		name := decodeANSI(f.Name)
 		rel, ok := safeRel(name)
 		if !ok {
@@ -475,6 +548,51 @@ func (a *Archive) indexZip() error {
 	}
 	return nil
 }
+
+// zipEntryEncrypted：识别三种加密形态，避免漏检后「挂载成功但直读失败」。
+//   1. 通用位 0（ZipCrypto / 传统加密）
+//   2. 通用位 6（strong encryption，AES 常同时置位）
+//   3. 压缩方法 99 或 extra field 0x9901（WinZip AES，部分工具不置通用位）
+func zipEntryEncrypted(f *zip.File) bool {
+	if f.Flags&0x1 != 0 || f.Flags&0x40 != 0 {
+		return true
+	}
+	if f.Method == 99 {
+		return true
+	}
+	for i := 0; i+4 <= len(f.Extra); {
+		id := binary.LittleEndian.Uint16(f.Extra[i:])
+		sz := int(binary.LittleEndian.Uint16(f.Extra[i+2:]))
+		if i+4+sz > len(f.Extra) {
+			break
+		}
+		if id == 0x9901 {
+			return true
+		}
+		i += 4 + sz
+	}
+	return false
+}
+
+// tailBuf：只保留最后 N 字节。7z 对几万个文件的列表/校验输出可能上百 MB，
+// 以前用 cmd.Output() 会把整段留在内存里，这里换成环形尾部缓冲。
+type tailBuf struct {
+	buf []byte
+	max int
+}
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	if t.max <= 0 {
+		t.max = 4096
+	}
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-t.max:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuf) String() string { return string(t.buf) }
 
 var procMultiByteToWideChar = kernel32.NewProc("MultiByteToWideChar")
 
@@ -646,6 +764,11 @@ func find7zCreate() string {
 func find7z() string {
 	// 随包 Mirbox7z.exe + 7z.dll 是完整版分体构建（格式/编码与系统 7-Zip 26.02 完全一致），
 	// 优先用它：进程名统一为「镜匣压缩引擎」，也避免依赖系统 7-Zip。系统版仅作兜底。
+	if p := os.Getenv("MIRBOX_7Z"); p != "" {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
 	var cands []string
 	if exe, err := os.Executable(); err == nil {
 		d := filepath.Dir(exe)
@@ -671,28 +794,46 @@ func (a *Archive) indexSeven() error {
 	if a.seven == "" {
 		return errors.New("需要 7-Zip CLI：请把 7z.exe 放在程序同目录，或安装 7-Zip")
 	}
-	cmd := exec.Command(a.seven, "l", "-slt", "-sccUTF-8", a.Path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	out, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("7-Zip 无法读取该文件（RAR/CAB 需要完整版 7-Zip）: %v", err)
+	args := []string{"l", "-slt", "-sccUTF-8", "-bd"}
+	if a.Password != "" {
+		args = append(args, "-p"+a.Password)
 	}
-	blocks := strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n\n")
+	args = append(args, a.Path)
+	cmd := exec.Command(a.seven, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+
+	var outTail, errTail tailBuf
+	outTail.max, errTail.max = 4096, 8192
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stderr = &errTail
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("启动 7-Zip 失败: %v", err)
+	}
+
+	// 流式解析：几万条目的列表也不整段进内存
 	first := true
-	for _, b := range blocks {
+	var block []string
+	flush := func() {
+		if len(block) == 0 {
+			return
+		}
 		fields := map[string]string{}
-		for _, line := range strings.Split(b, "\n") {
+		for _, line := range block {
 			if i := strings.Index(line, " = "); i > 0 {
 				fields[strings.TrimSpace(line[:i])] = strings.TrimSpace(line[i+3:])
 			}
 		}
+		block = block[:0]
 		raw, ok := fields["Path"]
 		if !ok || raw == "" {
-			continue
+			return
 		}
 		if first && strings.HasSuffix(raw, filepath.Ext(a.Path)) { // 归档自身那条
 			first = false
-			continue
+			return
 		}
 		first = false
 		size, _ := strconv.ParseInt(fields["Size"], 10, 64)
@@ -705,13 +846,61 @@ func (a *Archive) indexSeven() error {
 		rel, ok := safeRel(raw)
 		if !ok {
 			a.rejected++
-			continue
+			return
+		}
+		if fields["Encrypted"] == "+" {
+			a.Encrypted = true
+		}
+		if m := fields["Method"]; m != "" {
+			if i := strings.Index(m, ":"); i > 0 {
+				d := 0
+				for _, c := range m[i+1:] {
+					if c < '0' || c > '9' {
+						break
+					}
+					d = d*10 + int(c-'0')
+				}
+				if d > a.DictMB {
+					a.DictMB = d
+				}
+			}
 		}
 		if fields["Folder"] == "+" || strings.Contains(fields["Attributes"], "D") || strings.HasSuffix(raw, "\\") || strings.HasSuffix(raw, "/") {
 			a.ensureDir(rel)
-			continue
+			return
 		}
 		a.addNode(rel, &Node{Name: path.Base(rel), Size: size, Mod: mod, Raw: raw})
+	}
+
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		outTail.Write([]byte(line))
+		outTail.Write([]byte("\n"))
+		if line == "" {
+			flush()
+			continue
+		}
+		block = append(block, line)
+	}
+	flush()
+	waitErr := cmd.Wait()
+	if waitErr != nil {
+		msg := strings.ToLower(outTail.String() + errTail.String())
+		if a.Password == "" {
+			// 加密头的 7z/rar 不给密码列不出目录
+			return errNeedPassword
+		}
+		if strings.Contains(msg, "wrong password") {
+			return errWrongPassword
+		}
+		return fmt.Errorf("7-Zip 无法读取该文件（RAR/CAB 需要完整版 7-Zip）: %v", waitErr)
+	}
+	if a.DictMB >= 256 {
+		// LZMA/LZMA2 解压必须分配等于字典大小的内存，这是格式固有开销，只能提示
+		a.Engine += fmt.Sprintf("（解压约需 %dMB 内存）", a.DictMB)
+		logf("%s: 字典 %dMB，解压引擎会占用相近内存", filepath.Base(a.Path), a.DictMB)
 	}
 	return nil
 }
@@ -792,6 +981,36 @@ func unwrapMB(src string) (string, byte, error) {
 	return dst, hdr[4], nil
 }
 
+// extractSevenAll：把整个 7z 载荷一次解到 dst（.mb 挂载用）。
+// 密码错时返回 errWrongPassword，让上层重新弹密码框。
+func (a *Archive) extractSevenAll(dst string) error {
+	if a.seven == "" {
+		a.seven = find7z()
+	}
+	if a.seven == "" {
+		return errors.New("需要 7-Zip CLI：请把 7z.exe 放在程序同目录，或安装 7-Zip")
+	}
+	args := []string{"x", "-y", "-sccUTF-8", "-bd", "-o" + dst}
+	if a.Password != "" {
+		args = append(args, "-p"+a.Password)
+	}
+	args = append(args, a.Path)
+	cmd := exec.Command(a.seven, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	var tail tailBuf
+	tail.max = 4096
+	cmd.Stdout, cmd.Stderr = &tail, &tail
+	if err := cmd.Run(); err != nil {
+		msg := strings.ToLower(tail.String())
+		if strings.Contains(msg, "wrong password") || strings.Contains(msg, "密码不正确") ||
+			strings.Contains(msg, "can not open encrypted") {
+			return errWrongPassword
+		}
+		return fmt.Errorf("7-Zip 解压失败: %v %s", err, strings.TrimSpace(tail.String()))
+	}
+	return nil
+}
+
 func extractZpaq(ctx context.Context, payload, dst string) error {
 	z := findZpaq()
 	if z == "" {
@@ -827,9 +1046,6 @@ func (a *Archive) indexDir(root string) {
 
 // readAt 读取 [off, off+len(buf))；zip 走 per-handle 的流式读（见 zipHandle）
 func (a *Archive) readAt(n *Node, buf []byte, off int64) (int, error) {
-	if n.Data != nil {
-		return copy(buf, n.Data[off:]), nil
-	}
 	switch a.Kind {
 	case "tar":
 		return a.tarFile.ReadAt(buf, n.Off+off)
@@ -840,7 +1056,7 @@ func (a *Archive) readAt(n *Node, buf []byte, off int64) (int, error) {
 		}
 		defer f.Close()
 		return f.ReadAt(buf, off)
-	case "gz", "bz2", "seven":
+	case "gz", "bz2":
 		p, err := a.spoolFile(n)
 		if err != nil {
 			return 0, err
@@ -851,6 +1067,8 @@ func (a *Archive) readAt(n *Node, buf []byte, off int64) (int, error) {
 		}
 		defer f.Close()
 		return f.ReadAt(buf, off)
+	case "seven":
+		return a.readSeven(n, buf, off)
 	}
 	return 0, errors.New("未知引擎")
 }
@@ -859,14 +1077,16 @@ func (a *Archive) spoolFile(n *Node) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if p, ok := a.spool[n.Raw]; ok {
-		return p, nil
+		// 缓存可能已被 LRU 淘汰，落盘文件在才算命中
+		if fi, err := os.Stat(p); err == nil && fi.Size() == n.Size {
+			cacheTouch(p, fi.Size())
+			return p, nil
+		}
+		delete(a.spool, n.Raw)
 	}
-	if a.cacheDir == "" {
-		a.cacheDir = filepath.Join(dataDir(), "cache", fmt.Sprintf("%s-%d", filepath.Base(a.Path), os.Getpid()))
-		os.MkdirAll(a.cacheDir, 0755)
-	}
+	dir := a.ensureCacheDir()
 	safeName := fmt.Sprintf("f%d", len(a.spool))
-	dst := filepath.Join(a.cacheDir, safeName)
+	dst := filepath.Join(dir, safeName)
 
 	switch a.Kind {
 	case "gz":
@@ -890,40 +1110,80 @@ func (a *Archive) spoolFile(n *Node) (string, error) {
 		}
 		out.Close()
 	case "seven":
+		// 直接流式落盘：以前用 cmd.Output() 把整个文件读进内存，
+		// 一个 2GB 的游戏数据包会把进程抬到 4-5GB（bytes.Buffer 指数扩容）。
+		part := dst + ".part"
 		var lastErr error
 		for _, cand := range []string{n.Raw, strings.ReplaceAll(n.Raw, "\\", "/"), strings.ReplaceAll(n.Raw, "/", "\\")} {
-			cmd := exec.Command(a.seven, "x", "-so", "-y", "-sccUTF-8", a.Path, cand)
+			xargs := []string{"x", "-so", "-y", "-sccUTF-8", "-bd"}
+			if a.Password != "" {
+				xargs = append(xargs, "-p"+a.Password)
+			}
+			xargs = append(xargs, a.Path, cand)
+			cmd := exec.Command(a.seven, xargs...)
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-			var errBuf bytes.Buffer
-			cmd.Stderr = &errBuf
-			out, err := cmd.Output()
-			if err == nil && len(out) > 0 {
-				if e := os.WriteFile(dst, out, 0644); e != nil {
+			var errTail tailBuf
+			errTail.max = 4096
+			cmd.Stderr = &errTail
+
+			out, err := os.Create(part)
+			if err != nil {
+				return "", err
+			}
+			cmd.Stdout = out
+			runErr := cmd.Run()
+			closeErr := out.Close()
+			if runErr == nil && closeErr == nil {
+				if e := os.Rename(part, dst); e != nil {
+					os.Remove(part)
 					return "", e
 				}
 				lastErr = nil
 				break
 			}
-			lastErr = fmt.Errorf("%v %s", err, errBuf.String())
+			os.Remove(part)
+			if runErr == nil {
+				runErr = closeErr
+			}
+			lastErr = fmt.Errorf("%v %s", runErr, strings.TrimSpace(errTail.String()))
 		}
 		if lastErr != nil {
 			return "", fmt.Errorf("7-Zip 提取失败: %v", lastErr)
 		}
 	}
+	if fi, err := os.Stat(dst); err == nil {
+		cacheTouch(dst, fi.Size())
+	}
 	a.spool[n.Raw] = dst
 	return dst, nil
+}
+
+// ensureCacheDir：每个挂载进程一个缓存目录（含 pid 后缀，便于启动时清理残留）。
+func (a *Archive) ensureCacheDir() string {
+	if a.cacheDir == "" {
+		a.cacheDir = filepath.Join(dataDir(), "cache", fmt.Sprintf("%s-%d", filepath.Base(a.Path), os.Getpid()))
+		os.MkdirAll(a.cacheDir, 0755)
+	}
+	return a.cacheDir
 }
 
 // ---------------- FUSE ----------------
 
 type stowFS struct {
 	fuse.FileSystemBase
-	a    *Archive
-	virt map[string]*Node
+	a *Archive
 
-	hmu    sync.Mutex
-	nextFH uint64
-	open   map[uint64]*zipHandle
+	hmu     sync.Mutex
+	nextFH  uint64
+	open    map[uint64]*zipReader
+	readers map[string]*zipReader // 同一文件共享一份解压缓存
+
+	// 可写覆盖层（overlay.go）
+	ovRoot    string
+	ovWhite   map[string]bool
+	ovMu      sync.Mutex
+	ovHandles map[uint64]*ovFile
+	ovNext    uint64
 }
 
 // zipHandle：Go 的 zip reader 不支持 Seek，用「顺序流 + 记住当前位置」实现随机读。
@@ -972,17 +1232,17 @@ func (h *zipHandle) read(buf []byte, off int64) (int, error) {
 }
 
 func attr(n *Node) *fuse.Stat_t {
-	st := &fuse.Stat_t{Nlink: 1, Blksize: 4096, Size: n.Size}
+	st := &fuse.Stat_t{Nlink: 1, Blksize: 4096, Size: n.Size, Uid: 1001, Gid: 1001}
 	mt := fuse.NewTimespec(n.Mod)
 	if n.Mod.IsZero() {
 		mt = fuse.NewTimespec(time.Now())
 	}
 	st.Mtim, st.Ctim, st.Atim = mt, mt, mt
 	if n.Dir {
-		st.Mode = fuse.S_IFDIR | 0555
+		st.Mode = fuse.S_IFDIR | 0777
 		st.Size = 0
 	} else {
-		st.Mode = fuse.S_IFREG | 0555
+		st.Mode = fuse.S_IFREG | 0777
 	}
 	return st
 }
@@ -991,19 +1251,25 @@ func (f *stowFS) lookup(p string) *Node {
 	if p == "/" || p == "" {
 		return f.a.Root
 	}
-	if n := f.virt[p]; n != nil {
-		return n
-	}
 	cur := f.a.Root
 	for _, seg := range strings.Split(strings.Trim(p, "/"), "/") {
 		if cur == nil || cur.kids == nil {
 			return nil
 		}
-		cur = cur.kids[seg]
+		nxt := cur.kids[seg]
+		if nxt == nil {
+			// Windows 路径大小写不敏感：精确查找失败后做一次 EqualFold 兜底
+			for k, v := range cur.kids {
+				if strings.EqualFold(k, seg) {
+					nxt = v
+					break
+				}
+			}
+		}
+		cur = nxt
 	}
 	return cur
 }
-
 func (f *stowFS) Statfs(p string, st *fuse.Statfs_t) int {
 	st.Bsize, st.Frsize = 4096, 4096
 	var total int64
@@ -1027,17 +1293,32 @@ func walk(n *Node, fn func(*Node)) {
 }
 
 func (f *stowFS) Getattr(p string, st *fuse.Stat_t, fh uint64) int {
+	if f.ovRoot != "" {
+		if f.ovWhite[p] {
+			return -fuse.ENOENT
+		}
+		if f.ovStat(p, st) {
+
+			return 0
+		}
+	}
 	n := f.lookup(p)
 	if n == nil {
 		return -fuse.ENOENT
 	}
 	*st = *attr(n)
+
 	return 0
 }
-
 func (f *stowFS) Opendir(p string) (int, uint64) {
 	n := f.lookup(p)
 	if n == nil {
+		// 只存在于 overlay 的目录（用户新建，归档树里没有）
+		if f.ovRoot != "" {
+			if fi, err := os.Stat(f.ovPath(p)); err == nil && fi.IsDir() && !f.ovWhite[p] {
+				return 0, 0
+			}
+		}
 		return -fuse.ENOENT, 0
 	}
 	if !n.Dir {
@@ -1049,6 +1330,16 @@ func (f *stowFS) Opendir(p string) (int, uint64) {
 func (f *stowFS) Readdir(p string, fill func(string, *fuse.Stat_t, int64) bool, ofst int64, fh uint64) int {
 	n := f.lookup(p)
 	if n == nil {
+		// 只存在于 overlay 的目录（用户新建，归档树里没有）
+		if f.ovRoot != "" {
+			if fi, err := os.Stat(f.ovPath(p)); err == nil && fi.IsDir() && !f.ovWhite[p] {
+				st := statFromInfo(fi)
+				fill(".", st, 0)
+				fill("..", st, 0)
+				f.ovMergeNames(p, nil, fill)
+				return 0
+			}
+		}
 		return -fuse.ENOENT
 	}
 	if !n.Dir {
@@ -1056,24 +1347,16 @@ func (f *stowFS) Readdir(p string, fill func(string, *fuse.Stat_t, int64) bool, 
 	}
 	fill(".", attr(n), 0)
 	fill("..", attr(n), 0)
-	names := make([]string, 0, len(n.kids))
-	for k := range n.kids {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	for _, k := range names {
-		if !fill(k, attr(n.kids[k]), 0) {
-			break
+	if f.ovRoot != "" {
+		f.ovMergeNames(p, n.kids, fill)
+	} else {
+		names := make([]string, 0, len(n.kids))
+		for k := range n.kids {
+			names = append(names, k)
 		}
-	}
-	if p == "/" && len(f.virt) > 0 {
-		vn := make([]string, 0, len(f.virt))
-		for k := range f.virt {
-			vn = append(vn, strings.TrimPrefix(k, "/"))
-		}
-		sort.Strings(vn)
-		for _, k := range vn {
-			if !fill(k, attr(f.virt["/"+k]), 0) {
+		sort.Strings(names)
+		for _, k := range names {
+			if !fill(k, attr(n.kids[k]), 0) {
 				break
 			}
 		}
@@ -1082,6 +1365,17 @@ func (f *stowFS) Readdir(p string, fill func(string, *fuse.Stat_t, int64) bool, 
 }
 
 func (f *stowFS) Open(p string, flags int) (int, uint64) {
+	if f.ovRoot != "" {
+		if f.ovWhite[p] {
+			return -fuse.ENOENT, 0
+		}
+		if fi, err := os.Stat(f.ovPath(p)); err == nil && !fi.IsDir() {
+			if flags&(fuse.O_WRONLY|fuse.O_RDWR) != 0 {
+				return f.ovOpen(p, flags, flags&fuse.O_CREAT != 0)
+			}
+			return f.ovOpenRO(p)
+		}
+	}
 	n := f.lookup(p)
 	if n == nil {
 		return -fuse.ENOENT, 0
@@ -1090,23 +1384,39 @@ func (f *stowFS) Open(p string, flags int) (int, uint64) {
 		return -fuse.EISDIR, 0
 	}
 	if flags&(fuse.O_WRONLY|fuse.O_RDWR) != 0 {
+		if f.ovRoot != "" {
+			return f.ovOpen(p, flags, flags&fuse.O_CREAT != 0)
+		}
 		return -fuse.EROFS, 0
 	}
-	if n.Data != nil || f.a.Kind != "zip" {
+	if f.a.Kind != "zip" {
 		return 0, 1
 	}
 	f.hmu.Lock()
 	defer f.hmu.Unlock()
 	if f.open == nil {
-		f.open = map[uint64]*zipHandle{}
+		f.open = map[uint64]*zipReader{}
 	}
+	if f.readers == nil {
+		f.readers = map[string]*zipReader{}
+	}
+	r := f.readers[p]
+	if r == nil {
+		r = newZipReader(n, f.a.cacheDir, p)
+		f.readers[p] = r
+	}
+	r.acquire()
 	f.nextFH++
 	fh := f.nextFH
-	f.open[fh] = &zipHandle{n: n}
+	f.open[fh] = r
 	return 0, fh
 }
-
 func (f *stowFS) Read(p string, buf []byte, ofst int64, fh uint64) int {
+	if f.ovRoot != "" {
+		if m, ok := f.ovRead(p, buf, ofst); ok {
+			return m
+		}
+	}
 	n := f.lookup(p)
 	if n == nil {
 		return -fuse.ENOENT
@@ -1118,9 +1428,6 @@ func (f *stowFS) Read(p string, buf []byte, ofst int64, fh uint64) int {
 	if ofst+want > n.Size {
 		want = n.Size - ofst
 	}
-	if n.Data != nil {
-		return copy(buf[:want], n.Data[ofst:])
-	}
 	var m int
 	var err error
 	if f.a.Kind == "zip" {
@@ -1128,13 +1435,14 @@ func (f *stowFS) Read(p string, buf []byte, ofst int64, fh uint64) int {
 		h := f.open[fh]
 		f.hmu.Unlock()
 		if h == nil {
-			if h2, e := n.Zip.Open(); e == nil {
-				h = &zipHandle{n: n, rc: h2}
-			} else {
-				return -fuse.EIO
-			}
+			// 少数调用方不带 fh：临时建一个，读完就释放
+			h = newZipReader(n, f.a.cacheDir, p)
+			h.acquire()
+			m, err = h.read(buf[:want], ofst)
+			h.release()
+		} else {
+			m, err = h.read(buf[:want], ofst)
 		}
-		m, err = h.read(buf[:want], ofst)
 	} else {
 		m, err = f.a.readAt(n, buf[:want], ofst)
 	}
@@ -1144,42 +1452,32 @@ func (f *stowFS) Read(p string, buf []byte, ofst int64, fh uint64) int {
 	}
 	return m
 }
-
 func (f *stowFS) Release(p string, fh uint64) int {
+	if fh > 1000 {
+		f.ovMu.Lock()
+		h := f.ovHandles[fh]
+		delete(f.ovHandles, fh)
+		f.ovMu.Unlock()
+		if h != nil {
+			h.f.Close()
+		}
+		return 0
+	}
 	f.hmu.Lock()
 	defer f.hmu.Unlock()
 	if h := f.open[fh]; h != nil {
-		h.mu.Lock()
-		if h.rc != nil {
-			h.rc.Close()
-			h.rc = nil
-		}
-		h.mu.Unlock()
+		h.release()
 		delete(f.open, fh)
 	}
 	return 0
 }
 
 func (f *stowFS) Access(p string, mask uint32) int {
-	n := f.lookup(p)
-	if n == nil {
+	if f.lookup(p) == nil {
 		return -fuse.ENOENT
-	}
-	if mask&fuse.W_OK != 0 {
-		return -fuse.EROFS
 	}
 	return 0
 }
-
-func (f *stowFS) Unlink(p string) int  { return -fuse.EROFS }
-func (f *stowFS) Mkdir(p string, m uint32) int { return -fuse.EROFS }
-func (f *stowFS) Rmdir(p string) int   { return -fuse.EROFS }
-func (f *stowFS) Rename(a, b string) int { return -fuse.EROFS }
-func (f *stowFS) Create(p string, flags int, mode uint32) (int, uint64) {
-	return -fuse.EROFS, 0
-}
-func (f *stowFS) Truncate(p string, size int64, fh uint64) int { return -fuse.EROFS }
-func (f *stowFS) Write(p string, b []byte, o int64, fh uint64) int { return -fuse.EROFS }
 
 // ---------------- 盘符 ----------------
 
@@ -1226,48 +1524,19 @@ func volumeLabel(src string) string {
 	return name
 }
 
-func driveIconsKey(letter byte) string {
-	return `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\` + string(letter)
-}
-
-func setDriveIcon(drive string) {
-	exe, err := os.Executable()
-	if err != nil || len(drive) == 0 {
-		return
-	}
-	ico := filepath.Join(filepath.Dir(exe), "Mirbox.ico")
-	if _, err := os.Stat(ico); err != nil {
-		ico = exe // 没有独立 ico 就用 exe 里嵌的图标
-	}
-	key := driveIconsKey(drive[0]) + `\DefaultIcon`
-	runHidden("reg", "add", key, "/ve", "/t", "REG_SZ", "/d", ico+",0", "/f")
-	runHidden("ie4uinit.exe", "-show")
-	pSHChangeNotify.Call(0x00000100, 5, uintptr(unsafe.Pointer(u16(drive+"\\"))), 0) // SHCNE_DRIVEADD | SHCNF_PATHW
-	pSHChangeNotify.Call(0x08000000, 0, 0, 0)                                      // SHCNE_ASSOCCHANGED，让资源管理器重读盘符图标
-}
-
-// 清掉已经不存在的盘符图标（进程被杀时可能留下）
-func cleanStaleDriveIcons() {
-	live := map[byte]bool{}
-	for _, r := range loadRecords() {
-		if len(r.Drive) > 0 {
-			live[r.Drive[0]] = true
+// removeMirboxDriveIcons：清掉旧版本写下的盘符图标，只删 DefaultIcon 指向 Mirbox 的键，
+// 盘符恢复系统默认图标。盘符 logo 功能已整体移除，这里只负责收尾不留残留。
+func removeMirboxDriveIcons() {
+	for c := byte('A'); c <= 'Z'; c++ {
+		base := `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\` + string(c)
+		out, err := runHidden("reg", "query", base+`\DefaultIcon`, "/ve")
+		if err != nil || !strings.Contains(strings.ToLower(out), "mirbox") {
+			continue
 		}
+		runHidden("reg", "delete", base, "/f")
 	}
-	for c := byte('F'); c <= 'Z'; c++ {
-		if !live[c] {
-			clearDriveIcon(string(c) + ":")
-		}
-	}
-}
-
-func clearDriveIcon(drive string) {
-	if len(drive) == 0 {
-		return
-	}
-	runHidden("reg", "delete", driveIconsKey(drive[0]), "/f")
 	runHidden("ie4uinit.exe", "-show")
-	pSHChangeNotify.Call(0x00000080, 5, uintptr(unsafe.Pointer(u16(drive+"\\"))), 0) // SHCNE_DRIVEREMOVED | SHCNF_PATHW
+	pSHChangeNotify.Call(0x08000000, 0, 0, 0) // SHCNE_ASSOCCHANGED：让资源管理器重读盘符图标
 }
 
 func pickDrive() string {
@@ -1310,18 +1579,23 @@ func doMount(src, drive string) error {
 	// .mb 的 ZPAQ 载荷要先解到缓存，可能很久：先把「准备中」落盘，父进程才知道它在干活
 	upsertRecord(Record{Drive: drive, Source: src, Engine: "准备中…", PID: os.Getpid(), At: time.Now()})
 
-	arc, err := openArchive(src)
+	cacheInit()
+	tIndex := time.Now()
+
+	arc, err := acquireArchive(src)
 	if err != nil {
 		dropRecord(drive)
 		return err
 	}
+	arc.ensureCacheDir()
 
-	fs := &stowFS{a: arc, virt: arc.driveFiles()}
+	fs := &stowFS{a: arc}
+	fs.initOverlay2(src)
 	host := fuse.NewFileSystemHost(fs)
 
 	upsertRecord(Record{Drive: drive, Source: src, Engine: arc.Engine, PID: os.Getpid(), Cache: arc.cacheDir, At: time.Now()})
 	rememberDrive(drive)
-	logf("mount %s -> %s (%s)", src, drive, arc.Engine)
+	logf("mount %s -> %s (%s) index=%dms", src, drive, arc.Engine, time.Since(tIndex).Milliseconds())
 
 	stopFile := filepath.Join(dataDir(), "stop-"+strings.TrimSuffix(drive, ":"))
 	os.Remove(stopFile)
@@ -1337,21 +1611,7 @@ func doMount(src, drive string) error {
 		}
 	}()
 
-	// 图标通知必须等盘符真正出现后再发，挂载前发资源管理器收不到
-	go func() {
-		for i := 0; i < 40; i++ {
-			if _, err := os.Stat(drive + `\`); err == nil {
-				setDriveIcon(drive)
-				return
-			}
-			time.Sleep(250 * time.Millisecond)
-		}
-	}()
-
-	cleanStaleDriveIcons()
-	setDriveIcon(drive)
-	ok := host.Mount(drive, []string{"-o", "volname=" + volumeLabel(src)})
-	clearDriveIcon(drive)
+	ok := host.Mount(drive, []string{"-o", "volname=" + volumeLabel(src), "-o", "FileSecurity=D:P(A;;FA;;;WD)", "-o", "DirSecurity=D:P(A;;FA;;;WD)"})
 	dropRecord(drive)
 	os.Remove(stopFile)
 	arc.close()
@@ -1367,11 +1627,20 @@ func stopMount(drive string) error {
 	if r == nil {
 		return fmt.Errorf("没有 %s 的挂载记录", drive)
 	}
+	// 守护进程已经退了：不能再写 stop 文件，否则下次挂到同一盘符会被立刻卸掉
+	if !pidAlive(r.PID) {
+		if r.Cache != "" {
+			os.RemoveAll(r.Cache)
+		}
+		dropRecord(r.Drive)
+		return nil
+	}
 	stopFile := filepath.Join(dataDir(), "stop-"+strings.TrimSuffix(strings.ToUpper(r.Drive), ":"))
 	os.WriteFile(stopFile, []byte("1"), 0644)
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if !pidAlive(r.PID) {
+			os.Remove(stopFile)
 			dropRecord(r.Drive)
 			if r.Cache != "" {
 				os.RemoveAll(r.Cache)
@@ -1380,6 +1649,7 @@ func stopMount(drive string) error {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
+	os.Remove(stopFile)
 	// 兜底：强杀
 	if p, err := os.FindProcess(r.PID); err == nil {
 		p.Kill()
@@ -1402,9 +1672,9 @@ func spawn(src string) (Record, error) {
 	if err := cmd.Start(); err != nil {
 		return Record{}, err
 	}
-	limit := 6 * time.Second
+	limit := 90 * time.Second // 加密包要等用户输密码；错误路径走 last-error.txt 很快返回
 	if strings.HasSuffix(strings.ToLower(src), ".mb") {
-		limit = 300 * time.Second
+		limit = 600 * time.Second // .mb 要整包解到缓存，大盘可能好几分钟
 	}
 	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
@@ -1446,7 +1716,7 @@ const doc = `Mirbox — 只读归档挂载
   Mirbox.exe -u F:           卸载 F:
   Mirbox.exe -U              全部卸载
 说明:
-  ZIP/TAR/TAR.GZ/GZ/BZ2 原生按需读，不落盘；7Z/XZ/RAR/CAB 走 7-Zip 按文件按需提取。
+  ZIP/TAR/TAR.GZ/GZ/BZ2 原生按需读（ZIP 解压结果进有上限的块缓存）；7Z/XZ/RAR/CAB 走 7-Zip 按文件按需提取。
   需要 WinFsp 运行时（https://winfsp.dev），未安装会明确报错。`
 
 // ---------------- 安装辅助：解压 / 卸载 ----------------
@@ -2108,6 +2378,9 @@ func doCompress(ctx context.Context, paths []string, out string, fast, forceMax 
 		if d <= 0 {
 			d = 16
 		}
+		if d > 256 {
+			d = 256 // 字典越大解压越吃内存，.mb 自己封顶 256MB
+		}
 		mx := "-mx7"
 		if fast {
 			mx = "-mx1"
@@ -2153,21 +2426,21 @@ func doCompress(ctx context.Context, paths []string, out string, fast, forceMax 
 	}
 	if srcSize < 10240 {
 		if openFolder {
-		exec.Command("explorer.exe", "/select,"+out).Start()
-	}
-	fmt.Printf("压缩完成: %s\n  方法 %s · 原始 %d B → 结果 %d B（容器头开销对小文件不划算，建议攒大点再压）\n",
+			exec.Command("explorer.exe", "/select,"+out).Start()
+		}
+		fmt.Printf("压缩完成: %s\n  方法 %s · 原始 %d B → 结果 %d B（容器头开销对小文件不划算，建议攒大点再压）\n",
 			out, engine, srcSize, dstSize)
 	} else if srcSize < 1048576 {
 		if openFolder {
-		exec.Command("explorer.exe", "/select,"+out).Start()
-	}
-	fmt.Printf("压缩完成: %s\n  方法 %s · 原始 %.1f KB → 结果 %.1f KB（%.1f%%）\n",
+			exec.Command("explorer.exe", "/select,"+out).Start()
+		}
+		fmt.Printf("压缩完成: %s\n  方法 %s · 原始 %.1f KB → 结果 %.1f KB（%.1f%%）\n",
 			out, engine, float64(srcSize)/1024, float64(dstSize)/1024, ratio)
 	} else {
 		if openFolder {
-		exec.Command("explorer.exe", "/select,"+out).Start()
-	}
-	fmt.Printf("压缩完成: %s\n  方法 %s · 原始 %.2f MB → 结果 %.2f MB（%.1f%%）\n",
+			exec.Command("explorer.exe", "/select,"+out).Start()
+		}
+		fmt.Printf("压缩完成: %s\n  方法 %s · 原始 %.2f MB → 结果 %.2f MB（%.1f%%）\n",
 			out, engine, float64(srcSize)/1048576, float64(dstSize)/1048576, ratio)
 	}
 	return finishSplit()
@@ -2354,8 +2627,12 @@ func doUninstallFull() {
 		return
 	}
 	doUninstall()
+	removeMirboxDriveIcons() // 旧版本可能留下盘符图标，卸载时一并清掉
 	runHidden("reg", "delete", `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mirbox`, "/f")
 	os.Remove(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Mirbox.lnk`))
+	os.Remove(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\镜匣.lnk`))
+	os.Remove(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\卸载镜匣.lnk`))
+	removeWinFsp() // WinFsp 随镜匣走：卸载时一并移除，不留给系统残留
 	dir := filepath.Dir(exe)
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, e := range entries {
@@ -2368,6 +2645,23 @@ func doUninstallFull() {
 	os.Remove(dir)
 	if !hasConsole() {
 		msgBox("镜匣 Mirbox", "已卸载：关联已还原，安装目录已删除（占用中的文件重启后自动清理）。")
+	}
+}
+
+// removeWinFsp：卸载随包安装的 WinFsp 运行时，按注册表 DisplayName 找 MSI 产品码。
+func removeWinFsp() {
+	ps := `$p=@('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'); ` +
+		`Get-ChildItem $p -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DisplayName') -like '*WinFsp*' } | ForEach-Object { $_.PSChildName }`
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", ps).Output()
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		code := strings.TrimSpace(line)
+		if !strings.HasPrefix(code, "{") {
+			continue
+		}
+		runHidden("msiexec", "/x", code, "/qn", "/norestart")
 	}
 }
 
@@ -2427,7 +2721,6 @@ func doUninstall() int {
 	pSHChangeNotify.Call(0x08000000, 0, 0, 0)
 	return n
 }
-
 
 // unassociateExt：取消单个格式的关联，还原安装前备份的默认程序
 func unassociateExt(e string) {
@@ -2677,6 +2970,7 @@ func doInstall() int {
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
+		startUpdateCheck()
 		// 便携版：没有关联到本机时先提示，用户同意后只写 HKCU（不需要管理员）。
 		if isPortable() && !portableRegistered() {
 			if msgBoxYesNo("镜匣 Mirbox（便携版）",
@@ -2706,6 +3000,9 @@ func main() {
 		return
 	case "--unregister":
 		doUninstall()
+		return
+	case "--check-update":
+		cmdCheckUpdate()
 		return
 	case "--unmount":
 		for _, a := range args[1:] {
@@ -2814,9 +3111,6 @@ func main() {
 		fmt.Println("已卸载", args[1])
 		return
 	case "-U":
-		for c := byte('F'); c <= 'Z'; c++ {
-			clearDriveIcon(string(c) + ":")
-		}
 		rs := loadRecords()
 		n := 0
 		for _, r := range rs {

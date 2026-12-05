@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,7 +46,54 @@ func TestWriteISO(t *testing.T) {
 	t.Logf("iso size=%d, all %d file payloads present", len(data), len(files))
 }
 
-// 回归：doCompress 对单个目录传 rels=["."]，writeISO 必须展开目录内容而非只建空目录。
+// 回归：.img 这类"光盘/磁盘镜像"扩展名要路由到 7-Zip 引擎，而不是直接报"不支持的格式"。
+func TestImgExtensionRoutesToSeven(t *testing.T) {
+	t.Setenv("MIRBOX_7Z", filepath.Join("..", "vendor", "Mirbox7z.exe"))
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "payload.txt"), []byte("img payload 123"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	iso := filepath.Join(dir, "x.iso")
+	if err := writeISO(context.Background(), dir, []string{"payload.txt"}, iso, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(iso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := filepath.Join(dir, "x.img")
+	if err := os.WriteFile(img, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := openArchivePw(img, "")
+	if err != nil {
+		t.Fatalf(".img 应交给 7-Zip 引擎: %v", err)
+	}
+	defer a.close()
+	if a.Kind != "seven" {
+		t.Fatalf(".img 引擎应为 seven，实际 %q", a.Kind)
+	}
+	var target *Node
+	for name, n := range a.Root.kids {
+		if !n.Dir && strings.Contains(strings.ToLower(name), "payload") {
+			target = n
+			break
+		}
+	}
+	if target == nil {
+		t.Fatal("镜像里找不到 payload.txt")
+	}
+	buf := make([]byte, target.Size)
+	m, err := a.readAt(target, buf, 0)
+	if m == 0 {
+		t.Fatalf("读取失败: %v", err)
+	}
+	if !bytes.Contains(buf[:m], []byte("img payload 123")) {
+		t.Fatalf("内容不符: %q", buf[:m])
+	}
+}
+
 func TestWriteISODir(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "子目录"), 0755); err != nil {

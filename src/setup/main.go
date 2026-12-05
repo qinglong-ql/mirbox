@@ -46,11 +46,11 @@ var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 	user32   = syscall.NewLazyDLL("user32.dll")
 
-	pOpenProcessToken   = advapi32.NewProc("OpenProcessToken")
+	pOpenProcessToken    = advapi32.NewProc("OpenProcessToken")
 	pGetTokenInformation = advapi32.NewProc("GetTokenInformation")
-	pShellExecuteW      = shell32.NewProc("ShellExecuteW")
-	pMoveFileExW        = kernel32.NewProc("MoveFileExW")
-	pMessageBoxW        = user32.NewProc("MessageBoxW")
+	pShellExecuteW       = shell32.NewProc("ShellExecuteW")
+	pMoveFileExW         = kernel32.NewProc("MoveFileExW")
+	pMessageBoxW         = user32.NewProc("MessageBoxW")
 )
 
 func u16(s string) *uint16 {
@@ -210,11 +210,26 @@ func writePayload(dir string, prog func(done, total int)) error {
 			}
 			continue
 		}
-		// 运行中的 exe 无法覆盖：先改名挪走再写新文件
+		// 运行中的 exe / 被资源管理器加载的右键 DLL 无法直接覆盖：
+		// 先改名挪走再写新文件；改名都失败（被锁）就登记到重启时替换，不让整次更新失败。
 		if _, err := os.Stat(dst); err == nil {
-			os.Rename(dst, dst+".old")
+			if rerr := os.Rename(dst, dst+".old"); rerr != nil {
+				newPath := dst + ".new"
+				if werr := os.WriteFile(newPath, data, 0755); werr == nil {
+					r, _, _ := pMoveFileExW.Call(uintptr(unsafe.Pointer(u16(newPath))), uintptr(unsafe.Pointer(u16(dst))), 5) // REPLACE_EXISTING|DELAY_UNTIL_REBOOT
+					if r != 0 {
+						if prog != nil {
+							prog(i+1, len(entries))
+						}
+						continue
+					}
+					os.Remove(newPath)
+				}
+				return fmt.Errorf("写入 %s 失败：文件被占用，请重启后再更新", name)
+			}
 		}
 		if err := os.WriteFile(dst, data, 0755); err != nil {
+			os.Rename(dst+".old", dst) // 写失败就还原，别把用户原来的文件弄丢
 			return fmt.Errorf("写入 %s 失败: %w", name, err)
 		}
 		os.Remove(dst + ".old")
@@ -226,6 +241,26 @@ func writePayload(dir string, prog func(done, total int)) error {
 }
 
 func regAdd(args ...string) { run("reg", append([]string{"add"}, args...)...) }
+
+// stopRunning：结束正在运行的镜匣进程。更新时旧版还占着 Mirbox.exe，
+// 不先退出就会出现「点了安装但装不上」。
+func stopRunning() {
+	for _, name := range []string{"Mirbox.exe", "MirboxZpaq.exe", "Mirbox7z.exe"} {
+		run("taskkill", "/im", name, "/f")
+	}
+	time.Sleep(800 * time.Millisecond)
+}
+
+// writeUpdateResult：把安装结果留给更新器读取（成功 OK / 失败 ERR 原因）。
+func writeUpdateResult(s string) {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		return
+	}
+	d := filepath.Join(base, "Mirbox")
+	os.MkdirAll(d, 0755)
+	os.WriteFile(filepath.Join(d, "update-result.txt"), []byte(s), 0644)
+}
 
 func msgBox(text string) {
 	// MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND
@@ -250,14 +285,35 @@ func makeShortcuts(exe, dir string, desk, sm bool) {
 		`Remove-Item (Join-Path $p 'Mirbox.lnk') -Force -ErrorAction SilentlyContinue; ` +
 		`$sc=$ws.CreateShortcut((Join-Path $p '镜匣.lnk')); ` +
 		`$sc.TargetPath='` + exe + `'; $sc.WorkingDirectory='` + dir + `'; $sc.IconLocation='` + filepath.Join(dir, "Mirbox.ico") + `,0'; $sc.Save() }`
+	if sm {
+		// 开始菜单里给一个看得见的卸载入口，不用去「设置 → 应用」里翻
+		ps += `; Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) '卸载镜匣.lnk') -Force -ErrorAction SilentlyContinue; ` +
+			`$u=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) '卸载镜匣.lnk')); ` +
+			`$u.TargetPath='` + exe + `'; $u.Arguments='--uninstall-full'; ` +
+			`$u.WorkingDirectory='` + dir + `'; $u.IconLocation='` + filepath.Join(dir, "Mirbox.ico") + `,0'; $u.Save()`
+	}
 	run("powershell", "-NoProfile", "-Command", ps)
 }
 
 func removeShortcuts() {
 	ps := `foreach($p in @([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'))){ ` +
 		`Remove-Item (Join-Path $p '镜匣.lnk') -Force -ErrorAction SilentlyContinue; ` +
+		`Remove-Item (Join-Path $p '卸载镜匣.lnk') -Force -ErrorAction SilentlyContinue; ` +
 		`Remove-Item (Join-Path $p 'Mirbox.lnk') -Force -ErrorAction SilentlyContinue }`
 	run("powershell", "-NoProfile", "-Command", ps)
+}
+
+// removeWinFsp：卸载随包安装的 WinFsp（按注册表 DisplayName 找 MSI 产品码）。
+func removeWinFsp() {
+	ps := `$p=@('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'); ` +
+		`Get-ChildItem $p -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DisplayName') -like '*WinFsp*' } | ForEach-Object { $_.PSChildName }`
+	out := run("powershell", "-NoProfile", "-Command", ps)
+	for _, line := range strings.Split(out, "\n") {
+		code := strings.TrimSpace(line)
+		if strings.HasPrefix(code, "{") {
+			run("msiexec", "/x", code, "/qn", "/norestart")
+		}
+	}
 }
 
 // installCore：安装核心逻辑，界面向导与静默安装共用。report 收进度(0-100)与状态文字。
@@ -269,6 +325,9 @@ func installCore(dir string, desk, sm bool, report func(pos int, status string))
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return false, fmt.Errorf("无法创建安装目录: %w", err)
 	}
+	// 更新场景：旧版还在跑，exe / 右键 DLL 被占用会写不进去，先结束它们
+	report(3, "正在结束旧版进程…")
+	stopRunning()
 	report(5, "正在释放组件…")
 	if err := writePayload(dir, func(n, total int) {
 		report(5+n*40/total, "正在释放组件…")
@@ -318,13 +377,21 @@ func installCore(dir string, desk, sm bool, report func(pos int, status string))
 	return winfspOK, nil
 }
 
-func install(silent bool) int {
+func install(silent, restart bool) int {
 	dir := targetDir()
+	// 旧版更新器（0.1.3 及以前）只传 /silent：从 %TEMP%\MirboxSetup-update*.exe
+	// 启动时也当作自动更新，装完自动拉起新版本，否则用户会以为没装上。
+	if self, err := os.Executable(); err == nil {
+		if strings.HasPrefix(strings.ToLower(filepath.Base(self)), "mirboxsetup-update") {
+			restart = true
+		}
+	}
 	say("=== 镜匣 Mirbox 安装 ===")
 	say("安装目录:", dir)
 	winfspOK, err := installCore(dir, true, true, nil)
 	if err != nil {
 		say("[错误]", err)
+		writeUpdateResult("ERR " + err.Error())
 		return 1
 	}
 	say("[ok] 组件 / 关联 / 右键 / 快捷方式 / 卸载入口 全部就绪")
@@ -334,6 +401,7 @@ func install(silent bool) int {
 		say("[ok] 挂载运行时 WinFsp 已就绪，双击压缩包即可挂成盘符")
 	}
 	say("安装完成。压缩包双击即用镜匣打开，图标为镜匣。")
+	writeUpdateResult("OK")
 	if !silent {
 		msg := "镜匣安装完成！\n\n" +
 			"· 安装位置：" + dir + "\n" +
@@ -346,6 +414,14 @@ func install(silent bool) int {
 				"浏览压缩包与解压不受影响。也可手动安装 https://winfsp.dev/rel/"
 		}
 		msgBox(msg)
+	}
+	// 自动更新时旧界面已被结束，装完直接把新版本拉起来，避免用户以为没装上。
+	// 用 explorer 启动：安装器是提权进程，直接 Start 会让新界面也带管理员权限（拖放会失效）。
+	if silent && restart {
+		exe := filepath.Join(dir, "Mirbox.exe")
+		if _, err := os.Stat(exe); err == nil {
+			_ = exec.Command("explorer.exe", exe).Start()
+		}
 	}
 	return 0
 }
@@ -363,9 +439,11 @@ func uninstall(silent bool) int {
 	say("=== Mirbox 卸载 ===")
 	exe := filepath.Join(dir, "Mirbox.exe")
 	if _, err := os.Stat(exe); err == nil {
-		run(exe, "--uninstall")
-		say("[ok] 关联已还原、挂载已卸载")
+		// --uninstall-full 会一并还原关联、卸载挂载并移除 WinFsp
+		run(exe, "--uninstall-full")
+		say("[ok] 关联已还原、挂载已卸载、WinFsp 已移除")
 	}
+	removeWinFsp() // 保险：安装目录已损坏/Mirbox.exe 缺失时也要清掉 WinFsp
 	run("reg", "delete", `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mirbox`, "/f")
 	removeShortcuts()
 	os.RemoveAll(dir)
@@ -384,12 +462,15 @@ func main() {
 	args := os.Args[1:]
 	silent := false
 	uninst := false
+	restart := false
 	for _, a := range args {
 		switch strings.ToLower(a) {
 		case "/silent", "-silent", "--silent":
 			silent = true
 		case "/uninstall", "-uninstall", "--uninstall":
 			uninst = true
+		case "/restart", "-restart", "--restart":
+			restart = true
 		}
 	}
 	if !isAdmin() {
@@ -404,7 +485,7 @@ func main() {
 		os.Exit(uninstall(silent))
 	}
 	if silent {
-		os.Exit(install(true))
+		os.Exit(install(true, restart))
 	}
 	os.Exit(runUI())
 }

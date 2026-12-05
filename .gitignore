@@ -30,9 +30,7 @@ desktop.ini
 
 # ç”Ÿæˆç‰©
 installer/version.txt
-src/setup/payload.7z
-src/setup/extractor.exe
 
-# ·¢²¼²úÎï£¨°²×°°ü×ß Release ×Ê²ú£©
+# å‘å¸ƒäº§ç‰©ï¼ˆå®‰è£…åŒ…èµ° Release èµ„äº§ï¼‰
 dist/
 HANDOVER-Trae.md

@@ -32,12 +32,15 @@ for f in 7z.dll Mirbox7z.exe MirboxZpaq.exe winfsp.msi; do
   fi
 done
 
+# 版本号：VERSION=0.1.2 bash build.sh（会注入到主程序，用于更新检查）
+VERSION="${VERSION:-0.1.4}"
+
 export CGO_ENABLED=0
 export GOFLAGS="-mod=mod"
 
 mkdir -p build
 cd src
-"$GO" build -ldflags "-s -w -H windowsgui" -o "$ROOT/build/Mirbox.exe" .
+"$GO" build -ldflags "-s -w -H windowsgui -X main.appVersion=$VERSION" -o "$ROOT/build/Mirbox.exe" .
 cd "$ROOT"
 cp -f assets/mirbox.ico build/ 2>/dev/null || true
 cp -f assets/mirbox.png build/ 2>/dev/null || true

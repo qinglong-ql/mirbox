@@ -19,11 +19,13 @@ func TestCompressPasswordAndSplit(t *testing.T) {
 	if err := os.WriteFile(src, data, 0644); err != nil {
 		t.Fatal(err)
 	}
+	if abs, err := filepath.Abs(filepath.Join("..", "vendor", "Mirbox7z.exe")); err == nil {
+		t.Setenv("MIRBOX_7Z", abs)
+	}
 	sz := find7z()
 	if sz == "" {
 		t.Skip("no 7z.exe")
 	}
-
 	// 7z + 密码 + 分卷：随机数据压不动，25MB 应切出 3 卷
 	out := filepath.Join(dir, "enc.7z")
 	if err := doCompress(context.Background(), []string{src}, out, true, false, "auto", 16, 2, false, "7z", "pw123", 10<<20, nil); err != nil {
@@ -49,7 +51,7 @@ func TestCompressPasswordAndSplit(t *testing.T) {
 	if err := doCompress(context.Background(), []string{src}, out2, true, false, "auto", 16, 2, false, "7z", "", 10<<20, nil); err != nil {
 		t.Fatal(err)
 	}
-	arc, err := openArchive(out2 + ".001")
+	arc, err := openArchivePw(out2+".001", "")
 	if err != nil {
 		t.Fatalf("Mirbox 打开自己的分卷失败: %v", err)
 	}
@@ -83,6 +85,24 @@ func TestCompressPasswordAndSplit(t *testing.T) {
 	if b, err := exec.Command(sz, "t", "-ppw123", payload).CombinedOutput(); err != nil {
 		t.Fatalf("mb 加密校验失败: %v %s", err, b)
 	}
+	// .mb 挂载：整包解到缓存（不再逐文件起 7z 引擎），密码校验走解压本身
+	if _, err := openArchivePw(out4, ""); err != errNeedPassword {
+		t.Fatalf("无密码应要求密码，实际: %v", err)
+	}
+	if _, err := openArchivePw(out4, "wrong"); err != errWrongPassword {
+		t.Fatalf("错密码应返回 errWrongPassword，实际: %v", err)
+	}
+	arcMB, err := openArchivePw(out4, "pw123")
+	if err != nil {
+		t.Fatalf(".mb 正确密码应打开成功: %v", err)
+	}
+	if arcMB.Kind != "dir" {
+		t.Fatalf(".mb 应整包解到缓存（dir），实际: %s", arcMB.Kind)
+	}
+	if n := arcMB.Root.kids["big.bin"]; n == nil || n.Size != int64(len(data)) {
+		t.Fatalf("解出的文件不符: %+v", n)
+	}
+	arcMB.close()
 
 	// tar + 密码：明确报错
 	out5 := filepath.Join(dir, "no.tar")

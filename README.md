@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
   <a href="https://github.com/qinglong-ql/mirbox/releases/latest">
     <img src="assets/hero.png" alt="Mirbox 镜匣：不用解压，把压缩包挂成盘符" width="100%">
   </a>
@@ -81,7 +81,7 @@
 | 自有格式 | `mb` | ZPAQ / LZMA2 |
 
 - **VHD / VHDX 不支持**：磁盘镜像请用资源管理器右键「装载」（需要管理员）。
-- **加密压缩包目前不支持**，会直接给出错误提示。
+- **加密压缩包**：挂载/解压时会弹出密码输入框（zip 走 7-Zip 引擎按需提取，ZipCrypto / AES 都支持）；密码只在内存里，不落盘
 - ISO / WIM 可以挂载浏览，但不处理引导、启动语义。
 - RAR 只读：unRAR 许可证不允许创建 RAR。
 
@@ -125,6 +125,24 @@
 **安全吗？**<br>
 代码 GPL-3.0 开源，程序没有联网、没有遥测；安装包未签名，所以 SmartScreen 会提示。可以自己构建，Release 页也提供 SHA256。
 
+## 可写覆盖层（v0.1.3，实验性）
+
+挂载盘现在对程序表现为**可写**，但不会修改压缩包本体：
+
+- 新建 / 修改 / 删除 → 全部落到 `%LOCALAPPDATA%\Mirbox\overlay\<压缩包路径哈希>\`
+- 读取时先查 overlay，没有再读压缩包
+- 压缩包内文件的删除用 `.whiteout` 标记隐藏
+- 想恢复原状：直接删掉对应的 overlay 目录
+
+适用：LaunchBox、绿色软件这类“必须往自己目录写配置”的程序。
+限制：修改大文件会整体复制到本地；1.8T 级大包首次启动仍要按需解压，会比较慢。
+## 检查更新
+
+- **主界面右上角「检查更新」按钮**：点一下立即检查\n- 程序启动 3 秒后也会自动查询 GitHub 最新 Release，发现新版本会弹窗提示
+- 可选「自动更新」：下载安装包 → 校验 SHA256 → 静默安装
+- 也可选「打开下载页」手动更新
+- 手动检查：`Mirbox.exe --check-update`
+- 版本号在构建时注入：`VERSION=0.1.2 bash build.sh`
 ## 从源码构建
 
 ```bash

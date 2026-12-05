@@ -79,17 +79,17 @@ const (
 	esAutoVScroll  = 0x00000040
 	esPassword     = 0x00000020
 
-	wmCreate      = 0x0001
-	wmDestroy     = 0x0002
-	wmCommand     = 0x0111
-	wmSetFont     = 0x0030
-	wmDropFiles   = 0x0233
-	wmNcHitTest   = 0x0084
-	wmNcCalcSize  = 0x0083
-	wmGetMinMax   = 0x0024
-	wmLButtonUp   = 0x0202
-	wmTimer       = 0x0113
-	wmAppLoad     = 0x0401
+	wmCreate     = 0x0001
+	wmDestroy    = 0x0002
+	wmCommand    = 0x0111
+	wmSetFont    = 0x0030
+	wmDropFiles  = 0x0233
+	wmNcHitTest  = 0x0084
+	wmNcCalcSize = 0x0083
+	wmGetMinMax  = 0x0024
+	wmLButtonUp  = 0x0202
+	wmTimer      = 0x0113
+	wmAppLoad    = 0x0401
 
 	cwUseDefault = 0x80000000
 	swShow       = 5
@@ -103,13 +103,14 @@ const (
 	lhH = 32 // 列表表头
 	stH = 37 // 状态栏
 
-	idBtnA = 1101
-	idBtnB = 1102
-	idBtnC = 1103
-	idBtnD = 1104
-	idBtnView  = 1105
-	idBtnAssoc = 1106
-	idBtnLang  = 1107
+	idBtnA      = 1101
+	idBtnB      = 1102
+	idBtnC      = 1103
+	idBtnD      = 1104
+	idBtnView   = 1105
+	idBtnAssoc  = 1106
+	idBtnLang   = 1107
+	idBtnUpdate = 1108
 )
 
 type wndClassEx struct {
@@ -176,10 +177,10 @@ type openFileName struct {
 
 var (
 	fBrand, fSub, fTitle, fChipName, fChipMeta   uintptr
-	fBtn, fBtnP, fHead, fName, fType, fSize     uintptr
+	fBtn, fBtnP, fHead, fName, fType, fSize      uintptr
 	fBadge, fStatus, fEtag, fMeta, fToast, fHint uintptr
-	fGlyph, gFont                               uintptr
-	gAppIcon                                    uintptr
+	fGlyph, gFont                                uintptr
+	gAppIcon                                     uintptr
 
 	gHwnd    uintptr
 	gBrowse  string // 非空 = 浏览模式
@@ -189,19 +190,19 @@ var (
 	gClientW int32
 	gClientH int32
 
-	gChipName  string
-	gChipMeta  string
-	gEngineTag string
+	gChipName   string
+	gChipMeta   string
+	gEngineTag  string
 	gEngineMeta string
 
-	gBtns        []vButton
-	gTrafficHov  = -1
-	gSkinHov     = -1
-	gWasZoomed   bool
-	gToastMsg    string
-	gToastUntil  time.Time
-	gOpCh        chan opResult
-	gOpRunning   bool
+	gBtns       []vButton
+	gTrafficHov = -1
+	gSkinHov    = -1
+	gWasZoomed  bool
+	gToastMsg   string
+	gToastUntil time.Time
+	gOpCh       chan opResult
+	gOpRunning  bool
 )
 
 type browseEntry struct {
@@ -326,7 +327,8 @@ func typeName(path string, dir bool) string {
 		return T("typeIco")
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
 		return T("typeImg")
-	case ".zip", ".7z", ".rar", ".mb", ".tar", ".gz", ".bz2", ".xz", ".cab", ".wim", ".iso":
+	case ".zip", ".7z", ".rar", ".mb", ".tar", ".gz", ".bz2", ".xz", ".cab", ".wim", ".iso",
+		".img", ".cue", ".bin", ".vhd", ".vhdx", ".vdi", ".vmdk", ".dmg", ".qcow", ".qcow2":
 		return T("typeArc")
 	case ".go":
 		return T("typeGo")
@@ -372,7 +374,11 @@ func kindOfPath(p string) string {
 	switch {
 	case strings.HasSuffix(low, ".mb"), strings.HasSuffix(low, ".7z"), strings.HasSuffix(low, ".xz"),
 		strings.HasSuffix(low, ".rar"), strings.HasSuffix(low, ".cab"), strings.HasSuffix(low, ".iso"),
-		strings.HasSuffix(low, ".wim"), strings.HasSuffix(low, ".001"):
+		strings.HasSuffix(low, ".wim"), strings.HasSuffix(low, ".001"),
+		strings.HasSuffix(low, ".img"), strings.HasSuffix(low, ".cue"), strings.HasSuffix(low, ".bin"),
+		strings.HasSuffix(low, ".vhd"), strings.HasSuffix(low, ".vhdx"),
+		strings.HasSuffix(low, ".vdi"), strings.HasSuffix(low, ".vmdk"), strings.HasSuffix(low, ".dmg"),
+		strings.HasSuffix(low, ".qcow"), strings.HasSuffix(low, ".qcow2"):
 		return "seven"
 	case strings.HasSuffix(low, ".zip"):
 		return "zip"
@@ -404,7 +410,7 @@ func engineInfo(kind, path string) (string, string) {
 		return "MB · ZPAQ", T("engDescCached")
 	case "seven":
 		if strings.HasSuffix(low, ".mb") {
-			return "MB · LZMA2", T("engDescOnDemand")
+			return "MB · LZMA2", T("engDescCached")
 		}
 		return T("eng7z"), T("engDescOnDemand")
 	}
@@ -412,15 +418,15 @@ func engineInfo(kind, path string) (string, string) {
 }
 
 type browseData struct {
-	entries                []browseEntry
+	entries                  []browseEntry
 	name, meta, tag, tagMeta string
-	errMsg                 string
+	errMsg                   string
 }
 
 // computeBrowse 在后台 goroutine 跑（开包/列目录可能很慢），不碰任何 UI 全局量。
 func computeBrowse(path string) *browseData {
 	bd := &browseData{name: filepath.Base(path)}
-	a, err := openArchive(path)
+	a, err := acquireArchive(path)
 	if err != nil {
 		bd.errMsg = Tf("browseOpenFailFmt", err.Error())
 		bd.meta = T("unreadable")
@@ -843,6 +849,7 @@ func makeButtons() {
 	}
 	gBtns = append(gBtns, vButton{id: idBtnAssoc, label: T("btnAssoc")})
 	gBtns = append(gBtns, vButton{id: idBtnLang, label: T("btnLang")})
+	gBtns = append(gBtns, vButton{id: idBtnUpdate, label: T("btnUpdate")})
 }
 
 func drawBtn(hdc, g uintptr, b vButton) {
@@ -1313,6 +1320,9 @@ func runBtn(id int) {
 	case idBtnLang:
 		openDrop(2, btnRect(id))
 		return
+	case idBtnUpdate:
+		checkUpdateUI()
+		return
 	}
 	if gBrowse != "" {
 		switch id {
@@ -1363,7 +1373,9 @@ func btnRect(id int) rect {
 
 func pickFile() string {
 	buf := make([]uint16, 32768)
-	filter := T("pickFilterArc") + " (*.mb;*.zip;*.7z;*.rar;*.tar;*.gz;*.bz2;*.xz)\x00*.mb;*.zip;*.7z;*.rar;*.tar;*.tar.gz;*.tgz;*.gz;*.bz2;*.xz\x00" + T("pickFilterAll") + " (*.*)\x00*.*\x00\x00"
+	filter := T("pickFilterArc") + " (*.mb;*.zip;*.7z;*.rar;*.tar;*.gz;*.bz2;*.xz;*.cab;*.iso;*.wim;*.img;*.cue;*.bin;*.vhd;*.vhdx;*.vdi;*.vmdk;*.dmg)\x00" +
+		"*.mb;*.zip;*.7z;*.rar;*.tar;*.tar.gz;*.tgz;*.gz;*.bz2;*.xz;*.cab;*.iso;*.wim;*.img;*.cue;*.bin;*.vhd;*.vhdx;*.vdi;*.vmdk;*.dmg\x00" +
+		T("pickFilterAll") + " (*.*)\x00*.*\x00\x00"
 	var ofn openFileName
 	ofn.StructSize = uint32(unsafe.Sizeof(ofn))
 	ofn.Filter = u16(filter)
@@ -1396,7 +1408,7 @@ func startOpen(archive, entry string) {
 func extractToTemp(archive, entry string) (string, error) {
 	tmp := filepath.Join(os.TempDir(), "mirbox-open")
 	os.MkdirAll(tmp, 0755)
-	a, err := openArchive(archive)
+	a, err := acquireArchive(archive)
 	if err != nil {
 		return "", err
 	}
@@ -1456,7 +1468,7 @@ func runGUI(openFile string) {
 	gBrowse = openFile
 	hideConsole()
 	loadSkin()
-	cleanStaleDriveIcons()
+	go removeMirboxDriveIcons() // 收尾：清掉旧版本可能写下的盘符图标
 	gpInit()
 
 	hInst, _, _ := pGetModuleHandle.Call(0)
@@ -1478,7 +1490,7 @@ func runGUI(openFile string) {
 	registerTreeClass(hInst)
 	registerDropClass(hInst)
 
-	hwnd, _, _ := pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(appBrand()))),
+	hwnd, _, _ := pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(appBrand()+" v"+appVersion))),
 		wsPopup|wsThickframe|wsVisible|wsClipChildren, cwUseDefault, cwUseDefault, 980, 620, 0, 0, hInst, 0)
 	if hwnd == 0 {
 		msgBox("Mirbox", T("winFail"))
@@ -1539,41 +1551,41 @@ const (
 )
 
 var (
-	pSetBkColor      = gdi32.NewProc("SetBkColor")
+	pSetBkColor       = gdi32.NewProc("SetBkColor")
 	pCreateSolidBrush = gdi32.NewProc("CreateSolidBrush")
-	pEnableWindow    = user32.NewProc("EnableWindow")
-	pGetWindowText   = user32.NewProc("GetWindowTextW")
+	pEnableWindow     = user32.NewProc("EnableWindow")
+	pGetWindowText    = user32.NewProc("GetWindowTextW")
 )
 
 var (
-	gDlgHwnd  uintptr
-	gDlgEdit  uintptr
-	gDlgPass  uintptr
-	gDlgSrcs  []string
-	gDlgState int // 0 编辑 1 压缩中 2 完成 3 失败/取消
-	gDlgFmt   int
-	gDlgLevel = 1
-	gDlgDict  = 0
-	gDlgThr   int
-	gDlgSplit int
+	gDlgHwnd       uintptr
+	gDlgEdit       uintptr
+	gDlgPass       uintptr
+	gDlgSrcs       []string
+	gDlgState      int // 0 编辑 1 压缩中 2 完成 3 失败/取消
+	gDlgFmt        int
+	gDlgLevel      = 1
+	gDlgDict       = 0
+	gDlgThr        int
+	gDlgSplit      int
 	gDlgSplitBytes int64
-	gDlgKind  int // 0 通用自动 1 文字/代码 2 图片/视频/已压缩
-	gDlgOpen  bool
-	gDlgDrop  int // 0 无 1 格式 2 等级 3 字典 4 线程 5 分卷 6 类型
-	gDlgDropHov int
-	gDlgHov   string
-	gDlgOut   string
-	gDlgErr   string
-	gDlgNote  string
-	gDlgStart time.Time
-	gDlgCancel context.CancelFunc
-	gDlgCh    chan error
-	gDlgDone  atomic.Int64
-	gDlgTotal atomic.Int64
-	gDlgBtns  [2]vButton // 0 取消/停止/关闭 1 确定/打开文件夹/重试
-	gEditBrush uintptr
-	gEditBrushCol uint32
-	gDlgClassDone bool
+	gDlgKind       int // 0 通用自动 1 文字/代码 2 图片/视频/已压缩
+	gDlgOpen       bool
+	gDlgDrop       int // 0 无 1 格式 2 等级 3 字典 4 线程 5 分卷 6 类型
+	gDlgDropHov    int
+	gDlgHov        string
+	gDlgOut        string
+	gDlgErr        string
+	gDlgNote       string
+	gDlgStart      time.Time
+	gDlgCancel     context.CancelFunc
+	gDlgCh         chan error
+	gDlgDone       atomic.Int64
+	gDlgTotal      atomic.Int64
+	gDlgBtns       [2]vButton // 0 取消/停止/关闭 1 确定/打开文件夹/重试
+	gEditBrush     uintptr
+	gEditBrushCol  uint32
+	gDlgClassDone  bool
 )
 
 var dlgFmts = []struct{ label, format, ext string }{
@@ -1589,11 +1601,11 @@ var dlgFmts = []struct{ label, format, ext string }{
 }
 
 var (
-	dlgSrcRc  = rect{24, 60, 536, 108}
-	dlgEditRc = rect{24, 142, 448, 174}
+	dlgSrcRc    = rect{24, 60, 536, 108}
+	dlgEditRc   = rect{24, 142, 448, 174}
 	dlgBrowseRc = rect{456, 142, 536, 174}
-	dlgPassRc = rect{292, 336, 536, 368}
-	dlgDropRc = [7]rect{
+	dlgPassRc   = rect{292, 336, 536, 368}
+	dlgDropRc   = [7]rect{
 		{},
 		{24, 208, 268, 240},
 		{292, 208, 536, 240},
@@ -1841,7 +1853,7 @@ func paintDlg(hdc, g uintptr, rc rect) {
 				gpFillRound(g, rect{dlgBarRc.Left, dlgBarRc.Top, dlgBarRc.Left + fw, dlgBarRc.Bottom}, 5, sk.accent)
 			}
 		} else {
-			off := int32(time.Since(gDlgStart).Milliseconds()/8) % (bw + 80) - 80
+			off := int32(time.Since(gDlgStart).Milliseconds()/8)%(bw+80) - 80
 			l := dlgBarRc.Left + off
 			r := l + 80
 			if l < dlgBarRc.Left {
