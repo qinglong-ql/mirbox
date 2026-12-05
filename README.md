@@ -13,7 +13,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?style=flat-square" alt="Windows 10/11 x64">
-    <img src="https://img.shields.io/badge/安装包-6.9%20MB-7ee0c0?style=flat-square" alt="安装包 6.9 MB">
+    <img src="https://img.shields.io/badge/安装包-7.4%20MB-7ee0c0?style=flat-square" alt="安装包 7.4 MB">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0"></a>
     <a href="https://github.com/qinglong-ql/mirbox/releases"><img src="https://img.shields.io/github/v/release/qinglong-ql/mirbox?style=flat-square&label=release" alt="release"></a>
   </p>
@@ -33,6 +33,9 @@
 </p>
 
 ---
+
+> **最新版本 v0.1.4（2026-12-05）**：加密压缩包支持、内存与缓存修复、`.mb` 盘内启动提速、自动更新更可靠。
+> 完整更新说明见 [Release v0.1.4](https://github.com/qinglong-ql/mirbox/releases/tag/v0.1.4)，历史记录见 [CHANGELOG](docs/CHANGELOG.md)。
 
 ## 这玩意儿解决什么问题
 

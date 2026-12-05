@@ -13,7 +13,7 @@
 
   <p>
     <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?style=flat-square" alt="Windows 10/11 x64">
-    <img src="https://img.shields.io/badge/installer-6.9%20MB-7ee0c0?style=flat-square" alt="6.9 MB installer">
+    <img src="https://img.shields.io/badge/installer-7.4%20MB-7ee0c0?style=flat-square" alt="7.4 MB installer">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0"></a>
   </p>
 
@@ -28,6 +28,9 @@
 </p>
 
 ---
+
+> **Latest v0.1.4 (2026-12-05)**: encrypted archives, memory/cache fixes, faster launching from mounted `.mb`, more reliable auto-update.
+> Full notes: [Release v0.1.4](https://github.com/qinglong-ql/mirbox/releases/tag/v0.1.4) · history: [CHANGELOG](docs/CHANGELOG.md).
 
 ## What it does
 
